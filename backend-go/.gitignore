@@ -1,0 +1,5 @@
+.env
+bin/
+data/*.jsonl.gz
+data/*.part
+*.log

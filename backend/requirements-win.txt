@@ -1,0 +1,8 @@
+winrt-Windows.Media.Ocr
+winrt-Windows.Graphics.Imaging
+winrt-Windows.Foundation
+winrt-Windows.Globalization
+winrt-Windows.Storage.Streams
+winrt-Windows.Foundation.Collections
+winrt-Windows.Graphics
+winrt-Windows.Storage

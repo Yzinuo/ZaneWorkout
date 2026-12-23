@@ -1,0 +1,33 @@
+# Read-only source 3D asset packs & research dumps
+/Animated/
+/BodyParts3D/
+/CompleteAnatomy/
+/Research/
+/Rendering/
+/MotionEvidence/
+/Index.html
+/Validation.json
+
+# Read-only reference books, spreadsheets & archives
+/*.pdf
+/*.epub
+/*.xlsx
+/*.zip
+/推荐书籍&下载电子书教程.txt
+
+# Secrets & signing keys
+.env
+.env.local
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# OS / IDE / build artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.apk
+*.aab
+*.log

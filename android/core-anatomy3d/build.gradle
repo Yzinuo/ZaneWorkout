@@ -1,0 +1,6 @@
+dependencies {
+    implementation project(':core-database')
+    implementation project(':core-designsystem')
+    implementation 'com.google.android.filament:gltfio-android:1.65.2'
+    implementation 'com.google.android.filament:filament-android:1.65.2'
+}

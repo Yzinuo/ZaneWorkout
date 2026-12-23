@@ -1,0 +1,9 @@
+.gradle/
+.kotlin/
+.idea/
+**/build/
+local.properties
+app/src/main/assets/models/
+app/src/main/assets/rig/**/*.glb
+*.jks
+*.keystore

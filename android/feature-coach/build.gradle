@@ -1,0 +1,23 @@
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def backendUrl = (localProps.getProperty('zaneworkout.backend.url') ?: 'http://43.143.81.125:8765').trim().replace('\\', '\\\\').replace('"', '\\"')
+def serviceToken = (localProps.getProperty('zaneworkout.service.token') ?: '').trim().replace('\\', '\\\\').replace('"', '\\"')
+
+android {
+    buildFeatures {
+        buildConfig true
+    }
+    defaultConfig {
+        buildConfigField "String", "DEFAULT_BACKEND_URL", "\"${backendUrl}\""
+        buildConfigField "String", "DEFAULT_SERVICE_TOKEN", "\"${serviceToken}\""
+    }
+}
+
+dependencies {
+    implementation project(':core-database')
+    implementation project(':core-anatomy3d')
+    implementation project(':core-designsystem')
+}

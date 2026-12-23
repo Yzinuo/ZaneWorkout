@@ -1,0 +1,109 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from app.api.main import JOINT, STOP, app, books, exercises
+from fastapi.testclient import TestClient
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        p = patch.dict(os.environ, {"SERVICE_TOKEN": "", "MODEL": "", "API_KEY": ""})
+        p.start()
+        self.addCleanup(p.stop)
+        self.client = TestClient(app)
+
+    def post(self, data, route="diagnose", **kwargs):
+        r = self.client.post("/v1/" + route, json=data, **kwargs)
+        self.assertEqual(r.status_code, 200, (data, r.text))
+        return r.json()
+
+    def test_exercises(self):
+        self.assertEqual(len(exercises), 40)
+        for e in exercises:
+            expected = books[e["fig"]]
+            for sex in ("Male", "Female"):
+                b = e["roles"][sex]
+                result = self.post(
+                    dict(exercise_name=e["zh"], sex=sex, selected_anatomy_nodes=b["compensation"][:1])
+                )
+                self.assertFalse(result["safety_alert"])
+                self.assertEqual([m["id"] for m in result["target_muscles"]], b["prime"])
+                self.assertEqual([m["id"] for m in result["compensating_muscles"]], b["compensation"])
+                self.assertEqual(result["quick_cues"], expected["cues"][:2])
+                self.assertEqual(
+                    result["citations"],
+                    [
+                        dict(
+                            source=JOINT,
+                            section=r["key"],
+                            locator="印刷页 " + r["page"],
+                            excerpt=r["excerpt"],
+                        )
+                        for r in expected["evidence"]
+                    ],
+                )
+
+    def test_symptom(self):
+        data = {"exercise_name": "高位下拉", "symptom_tags": ["目标肌没感觉"]}
+        first = self.post(data)
+        self.assertFalse(first["compensating_muscles"])
+        next = self.post(dict(data, previous=first, feedback="仍没感觉"), "followup")
+        self.assertNotEqual(set(first["quick_cues"]), set(next["quick_cues"]))
+        stopped = self.post(dict(data, previous=first, feedback="这一组有放射痛"), "followup")
+        self.assertEqual(stopped["safety_alert"], STOP)
+        for alias in ("upper trapezius", "上斜方肌", "斜方肌降部"):
+            answer = self.post(dict(data, selected_anatomy_nodes=[alias]))
+            self.assertIn("斜方肌降部", [m["name_zh"] for m in answer["compensating_muscles"]])
+            self.assertIn("背阔肌", [m["name_zh"] for m in answer["target_muscles"]])
+
+    @patch("app.api.main.choose", side_effect=AssertionError("unsafe calls blocked"))
+    def test_stop(self, _):
+        for flag in (
+            "卧推时肩前侧锐痛伴弹响",
+            "关节锐痛",
+            "刺 痛",
+            "麻木",
+            "放射痛",
+            "弹响伴痛",
+            "急性拉伤",
+            "关节不适/弹响",
+            "sharp pain",
+            "numbness",
+        ):
+            r = self.post(dict(exercise_name="杠铃卧推", user_note=flag))
+            self.assertEqual(r["safety_alert"], STOP)
+            self.assertEqual(r["quick_cues"], [])
+            r = self.post(dict(exercise_name="卧推", previous=r, feedback="继续吗"), "followup")
+            self.assertEqual(r["safety_alert"], STOP)
+
+    @patch("app.llm.provider.httpx.post")
+    def test_model(self, post):
+        def call(response):
+            post.return_value.json.return_value = {"choices": [{"message": {"content": response}}]}
+            return self.post(
+                {"exercise_name": "高位下拉", "selected_anatomy_nodes": ["上斜方肌"]},
+                headers={"X-Model": "test", "X-API-Key": "dummy"},
+            )
+
+        self.assertEqual(call('{"stop":false,"order":[2,1]}')["quick_cues"][0], books["FIG.001"]["cues"][2])
+        self.assertEqual(call('{"stop":true}')["safety_alert"], STOP)
+        self.assertEqual(
+            call('{"stop":false,"order":[2,1],"citations":["fake"]}')["quick_cues"],
+            books["FIG.001"]["cues"][:2],
+        )
+
+    def test_library(self):
+        self.assertGreaterEqual(self.client.get("/health").json()["books"], 9)
+        hits = self.client.get("/v1/knowledge/search", params={"q": "upper trapezius"}).json()["results"]
+        self.assertEqual(len(hits), 6)
+        self.assertTrue(any("斜方肌" in x["body"] for x in hits))
+        with patch.dict(os.environ, {"SERVICE_TOKEN": "test"}):
+            self.assertEqual(self.client.get("/health").status_code, 401)
+            self.assertEqual(self.client.get("/health", headers={"X-Service-Token": "test"}).status_code, 200)
+
+    @patch("app.api.main.retrieval", return_value=[])
+    def test_missing_evidence(self, _):
+        self.assertEqual(
+            self.client.post("/v1/diagnose", json={"exercise_name": "高位下拉"}).status_code, 503
+        )

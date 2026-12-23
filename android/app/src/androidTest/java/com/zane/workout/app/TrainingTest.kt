@@ -1,0 +1,78 @@
+package com.zane.workout.app
+
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zane.workout.coredatabase.*
+import java.util.UUID
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class TrainingTest {
+    @Test fun offlineRoundTripAndTargets(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="training-test-"+UUID.randomUUID()
+        fun open()=Training.create(ctx,Room.databaseBuilder(ctx,TrainingDb::class.java,name).build())
+        var t=open()
+        try{
+            assertEquals(40,t.db.store().exerciseCount())
+            assertEquals(6,t.plans.size)
+            assertEquals(23,t.plans.sumOf{it.days.size})
+            assertEquals(19,t.stretches.size)
+            for(p in t.plans)for(day in p.days)for(item in day.items){
+                assertTrue(item.fig in t.exercises)
+                assertEquals("8-12",item.reps)
+                assertEquals(3,item.sets)
+            }
+            for(sex in t.catalog.nodes.keys) {
+                for(s in t.stretches)assertTrue(s.targets.getValue(sex).all{it in t.catalog.nodes.getValue(sex)})
+                for(fig in t.exercises.keys) {
+                    val day=Session("2026-12-10",lifts=listOf(Lift(fig)))
+                    assertTrue(fig,t.recommend(day,sex).isNotEmpty())
+                }
+            }
+            val plan=t.plans.first()
+            val date="2026-12-10"
+            val draft=plan.applyTo(date,0)
+            t.refreshDate(date)
+            t.edit(draft)
+            val lift=draft.lifts.first()
+            val replace=t.substitutes(lift.fig).first{it.zh=="杠铃俯身划船"}
+            val completed=SetLine("42.5","10").toggle(SetLine())
+            assertFalse(SetLine(".","10").toggle(SetLine()).done)
+            assertFalse(SetLine("0","0").toggle(SetLine()).done)
+            assertTrue(SetLine("0","10").toggle(SetLine()).done)
+            val next=draft.change(lift.copy(fig=replace.fig,sets=listOf(completed,SetLine().toggle(completed),SetLine("42.5","10",true))))
+            t.edit(next)
+            assertEquals(1275000L,t.diary.value.today.volume)
+            val mixed=next.copy(lifts=next.lifts+Lift("FIG.002"))
+            val stretches=t.recommend(mixed,"Male")
+            assertTrue(stretches.any{it.id=="S03"})
+            assertFalse(stretches.any{it.id=="S01"})
+            assertTrue(t.recommend(Session(date,lifts=listOf(Lift("FIG.002"))),"Female").any{it.id=="S01"})
+            assertEquals(850000L,next.change(next.lifts.first().copy(sets=listOf(completed,completed,completed.toggle(SetLine())))).volume)
+            t.closeForTest()
+            t=open()
+            t.refreshDate(date)
+            assertEquals(next,t.diary.value.today)
+            assertFalse(t.diary.value.failed)
+            assertEquals(12,t.db.store().logs().size)
+            t.refreshDate("2026-12-11")
+            assertEquals(1,t.diary.value.next(plan))
+            assertEquals(3,t.diary.value.last(replace.fig).size)
+            assertEquals(completed,SetLine().toggle(t.diary.value.last(replace.fig)[0]))
+            val blank=t.diary.value.today
+            t.edit(blank.copy(lifts=listOf(Lift(replace.fig))))
+            t.edit(blank)
+            t.awaitWrites()
+            assertEquals(12,t.db.store().logs().size)
+            assertEquals(2,t.db.store().sessions().size)
+            assertEquals(4,t.db.store().items().size)
+            val json=JSONObject(t.diary.value.export(t.book))
+            assertEquals("1275",json.getJSONArray("sessions").getJSONObject(1).getString("volumeKg"))
+        } finally{
+            t.closeForTest()
+            ctx.deleteDatabase(name)
+        }
+    }
+}
