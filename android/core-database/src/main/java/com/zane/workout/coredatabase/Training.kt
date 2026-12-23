@@ -293,3 +293,69 @@ val Stretch.family get()=when(id){
     "S15","S16"->"小腿"
     else->id
 }
+
+data class RegionSummary(
+    val region:String,
+    val sessions:Int,
+    val completedSets:Int,
+    val plannedSets:Int,
+    val liftCount:Int,
+    val volumeGrams:Long
+)
+
+fun Session.regionBreakdown(exercises:Map<String,Exercise>):List<RegionSummary>{
+    val active=lifts.filter{it.completed>0}.ifEmpty{lifts}
+    if(active.isEmpty())return emptyList()
+    return active.groupBy{exercises[it.fig]?.region.orEmpty()}
+        .filterKeys{it.isNotEmpty()}
+        .map{(region,items)->
+            RegionSummary(
+                region=region,
+                sessions=1,
+                completedSets=items.sumOf(Lift::completed),
+                plannedSets=items.sumOf{it.sets.size},
+                liftCount=items.size,
+                volumeGrams=items.sumOf{it.sets.sumOf(SetLine::grams)}
+            )
+        }
+        .sortedWith(compareByDescending<RegionSummary>{it.completedSets}.thenByDescending{it.liftCount}.thenBy{it.region})
+}
+
+fun List<Session>.monthlyRegionStats(exercises:Map<String,Exercise>):List<RegionSummary>{
+    val completed=filter{it.count>0}
+    if(completed.isEmpty())return emptyList()
+    val daySets=mutableMapOf<String,Int>()
+    val planned=mutableMapOf<String,Int>()
+    val liftsMap=mutableMapOf<String,Int>()
+    val volMap=mutableMapOf<String,Long>()
+    val daysMap=mutableMapOf<String,Int>()
+    for(sess in completed){
+        for(r in sess.regionBreakdown(exercises)){
+            daysMap[r.region]=(daysMap[r.region]?:0)+1
+            daySets[r.region]=(daySets[r.region]?:0)+r.completedSets
+            planned[r.region]=(planned[r.region]?:0)+r.plannedSets
+            liftsMap[r.region]=(liftsMap[r.region]?:0)+r.liftCount
+            volMap[r.region]=(volMap[r.region]?:0L)+r.volumeGrams
+        }
+    }
+    return daysMap.keys.map{region->
+        RegionSummary(
+            region=region,
+            sessions=daysMap.getValue(region),
+            completedSets=daySets.getValue(region),
+            plannedSets=planned.getValue(region),
+            liftCount=liftsMap.getValue(region),
+            volumeGrams=volMap.getValue(region)
+        )
+    }.sortedWith(compareByDescending<RegionSummary>{it.sessions}.thenByDescending{it.completedSets}.thenBy{it.region})
+}
+
+fun Session.regionCalendarLabel(exercises:Map<String,Exercise>):String{
+    return regionBreakdown(exercises).take(2).joinToString("·"){r->
+        when(r.region){
+            "手臂"->"臂"
+            "核心"->"核"
+            else->r.region
+        }
+    }
+}

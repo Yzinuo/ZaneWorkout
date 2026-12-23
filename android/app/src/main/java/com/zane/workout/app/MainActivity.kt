@@ -131,7 +131,7 @@ class MainActivity:ComponentActivity() {
                             "已同步 · 上传 ${res.uploaded} 项 · 云端共 ${res.total} 天"
                         } catch(_:SecurityException){ "请先在「AI 后端服务」填写正确的服务令牌" }
                         catch(_:Exception){ "未能连接云端服务，本地记录已保留" }
-                    })
+                    },onOpenExercise={fig->t.book.visit(fig);issue=false;detail=fig},onGoToday={tab=0})
                 }
             }
             if(added.isNotEmpty())Text(added,modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=12.dp)

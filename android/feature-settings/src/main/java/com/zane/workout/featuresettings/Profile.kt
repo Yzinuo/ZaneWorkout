@@ -22,27 +22,50 @@ import com.zane.workout.coredatabase.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.*
 import java.time.LocalDate
 import java.time.YearMonth
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun Profile(t:Training,d:Diary,onSync:(suspend ()->String)?=null){
+@Composable fun Profile(
+    t:Training,
+    d:Diary,
+    onSync:(suspend ()->String)?=null,
+    onOpenExercise:(String)->Unit={},
+    onGoToday:()->Unit={}
+){
     val today=LocalDate.parse(d.date)
     val currentMonth=YearMonth.from(today)
     var month by rememberSaveable{mutableStateOf(currentMonth.toString())}
     val ym=YearMonth.parse(month)
     val canNext=ym<currentMonth
     var date by rememberSaveable{mutableStateOf(d.date)}
+    var detailDate by rememberSaveable{mutableStateOf<String?>(null)}
+    var regionFilter by rememberSaveable{mutableStateOf<String?>(null)}
+    var showAllHistory by rememberSaveable{mutableStateOf(false)}
     var sex by remember{mutableStateOf(t.book.sex)}
     var theme by remember{mutableStateOf(t.book.theme)}
-    val day=d.days[date]
     val monthly=d.history.filter{it.date.startsWith(month)&&it.count>0}
     fun switchMonth(targetYm:YearMonth){
         val prefix=targetYm.toString()
         month=prefix
+        regionFilter=null
         date=d.history.firstOrNull{it.date.startsWith(prefix) && it.count>0}?.date
             ?: if(targetYm==currentMonth) d.date else targetYm.atDay(1).toString()
+    }
+    if(detailDate!=null){
+        val targetDate=detailDate!!
+        DayLogDetail(
+            t=t,
+            d=d,
+            date=targetDate,
+            back={detailDate=null},
+            onOpenExercise=onOpenExercise,
+            onEditToday=if(targetDate==d.date){ {detailDate=null;onGoToday()} } else null
+        )
+        return
     }
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
@@ -117,17 +140,34 @@ import java.time.YearMonth
                                     val iso=ym.atDay(n).toString()
                                     val active=iso==date
                                     val record=d.days[iso]
-                                    Box(Modifier.weight(1f).height(46.dp).clickable{date=iso}
-                                        .semantics{contentDescription=iso;selected=active},contentAlignment=Alignment.Center){
-                                        Box(Modifier.size(34.dp).background(if(active)Paper.action else Color.Transparent,Paper.corner),
+                                    val hasLifts=record!=null && record.lifts.isNotEmpty()
+                                    val hasDone=record!=null && record.count>0
+                                    val regionTag=remember(record,t.exercises){
+                                        if(hasLifts)record!!.regionCalendarLabel(t.exercises) else ""
+                                    }
+                                    Box(Modifier.weight(1f).height(54.dp).clickable{
+                                        date=iso
+                                        if(hasLifts)detailDate=iso
+                                    }.semantics{contentDescription=iso;selected=active},contentAlignment=Alignment.Center){
+                                        Box(Modifier.widthIn(min=36.dp).fillMaxWidth(.88f).height(42.dp)
+                                            .background(if(active)Paper.action else Color.Transparent,Paper.corner),
                                             contentAlignment=Alignment.Center){
-                                            Text(n.toString(),style=Paper.number.copy(fontSize=14.sp),
-                                                color=if(active)Paper.onAction else if(iso==d.date)Paper.positive else Paper.ink)
-                                            if(active && record!=null && record.count>0)Box(Modifier.align(Alignment.BottomCenter)
-                                                .padding(bottom=3.dp).fillMaxWidth(.45f).height(2.dp).background(Paper.onAction))
+                                            Column(horizontalAlignment=Alignment.CenterHorizontally){
+                                                Text(n.toString(),style=Paper.number.copy(fontSize=13.sp,lineHeight=15.sp),
+                                                    color=if(active)Paper.onAction else if(iso==d.date)Paper.positive else Paper.ink)
+                                                if(regionTag.isNotEmpty()){
+                                                    Text(regionTag,
+                                                        style=Paper.caption.copy(fontSize=9.sp,lineHeight=11.sp,
+                                                            fontWeight=if(hasDone)FontWeight.SemiBold else FontWeight.Normal),
+                                                        color=if(active)Paper.onAction else if(hasDone)Paper.positive else Paper.muted,
+                                                        maxLines=1,softWrap=false)
+                                                }
+                                            }
+                                            if(active && hasDone)Box(Modifier.align(Alignment.BottomCenter)
+                                                .padding(bottom=2.dp).fillMaxWidth(.45f).height(2.dp).background(Paper.onAction))
                                         }
-                                        if(!active && record!=null && record.count>0)Box(Modifier.align(Alignment.BottomCenter)
-                                            .fillMaxWidth(.16f+.62f*record.volume/peak).height(2.5.dp).background(Paper.positive))
+                                        if(!active && hasDone)Box(Modifier.align(Alignment.BottomCenter)
+                                            .fillMaxWidth(.16f+.62f*record!!.volume/peak).height(2.5.dp).background(Paper.positive))
                                     }
                                 }
                             }
@@ -136,55 +176,145 @@ import java.time.YearMonth
                 }
             }
         }
-        Spacer(Modifier.height(14.dp));Rule()
-        Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
-            val dayLabel=if(date==d.date)"今日" else date.removePrefix("$month-")
-            Text(dayLabel + if(day!=null && day.lifts.isNotEmpty()) " · ${day.title}" else "",
-                style=Paper.title,modifier=Modifier.weight(1f))
-            if(date!=d.date){
-                QuietAction("回到今天",color=Paper.ink,align=Alignment.CenterEnd){
-                    date=d.date;month=currentMonth.toString()
+        val selectedRecord=d.days[date]
+        if(selectedRecord==null || selectedRecord.lifts.isEmpty()){
+            Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(if(date==d.date)"今日暂无训练记录" else "$date · 该日无训练记录",
+                    style=Paper.caption,color=Paper.muted,modifier=Modifier.weight(1f))
+                if(date!=d.date){
+                    QuietAction("回到今天",color=Paper.ink,align=Alignment.CenterEnd){
+                        date=d.date;month=currentMonth.toString()
+                    }
                 }
-            } else if(day!=null && day.lifts.isNotEmpty() && monthly.size>1){
-                Text(kgText(day.volume)+" kg",style=Paper.micro,color=Paper.positive)
             }
         }
-        if(day==null || day.lifts.isEmpty()){
-            Text("无训练记录",style=Paper.caption.copy(fontSize=13.sp),color=Paper.muted,
-                modifier=Modifier.padding(bottom=6.dp))
-        } else {
-            val completedLifts=day.lifts.filter{it.completed>0}
-            val pendingLifts=day.lifts.filter{it.completed==0}
-            completedLifts.forEach{lift->
-                val lines=lift.sets.filter{it.done}
-                val sameLoad=lines.isNotEmpty() && lines.all{it.kg==lines[0].kg && it.reps==lines[0].reps}
-                val liftVol=lift.sets.sumOf(SetLine::grams)
-                Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
-                    Box(Modifier.size(6.dp).background(Paper.positive))
-                    Spacer(Modifier.width(8.dp))
-                    Text(t.exercises.getValue(lift.fig).zh,style=Paper.label,modifier=Modifier.weight(1f))
-                    if(sameLoad){
-                        Text("${lines.size} × ${lines[0].kg} × ${lines[0].reps}",style=Paper.micro,color=Paper.muted)
-                        Spacer(Modifier.width(10.dp))
-                    }
-                    Text("${kgText(liftVol)} kg",style=Paper.number.copy(fontSize=13.sp),color=Paper.ink)
-                }
-                if(!sameLoad){
-                    FlowRow(Modifier.padding(start=14.dp,top=6.dp),
-                        horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        lines.forEach{s->
-                            Text("${s.kg}×${s.reps}",style=Paper.number.copy(fontSize=12.sp),color=Paper.ink,
-                                modifier=Modifier.background(Paper.inset,Paper.corner).padding(horizontal=8.dp,vertical=4.dp))
+        val scopeSessions=remember(d.history,month,showAllHistory){
+            if(showAllHistory)d.history.filter{it.lifts.isNotEmpty()}
+            else d.history.filter{it.date.startsWith(month) && it.lifts.isNotEmpty()}
+        }
+        val regionStats=remember(scopeSessions,t.exercises){
+            scopeSessions.monthlyRegionStats(t.exercises)
+        }
+        if(regionStats.isNotEmpty()){
+            Spacer(Modifier.height(14.dp));Rule()
+            Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(if(showAllHistory)"全部训练部位统计" else "本月训练部位统计",
+                    style=Paper.caption,color=Paper.muted,modifier=Modifier.weight(1f))
+                Text("点击筛选日期",style=Paper.caption,color=Paper.tick)
+            }
+            val maxSets=regionStats.maxOf{it.completedSets}.coerceAtLeast(1)
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                regionStats.forEach{stat->
+                    val selected=regionFilter==stat.region
+                    Column(
+                        Modifier.fillMaxWidth().clip(Paper.corner)
+                            .background(if(selected)Paper.tint else Color.Transparent)
+                            .clickable{regionFilter=if(selected)null else stat.region}
+                            .padding(horizontal=if(selected)8.dp else 0.dp,vertical=6.dp)
+                    ){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text(stat.region,
+                                style=Paper.label.copy(fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal),
+                                color=if(selected)Paper.positive else Paper.ink,
+                                modifier=Modifier.weight(1f))
+                            Text("${stat.sessions}天 · ${stat.completedSets}组 · ${kgText(stat.volumeGrams)} kg",
+                                style=Paper.number.copy(fontSize=12.sp),
+                                color=if(selected)Paper.positive else Paper.muted)
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Box(Modifier.fillMaxWidth().height(3.dp).background(Paper.rule)){
+                            Box(Modifier.fillMaxWidth((stat.completedSets.toFloat()/maxSets).coerceIn(0.06f,1f))
+                                .fillMaxHeight().background(Paper.positive))
                         }
                     }
                 }
             }
-            if(pendingLifts.isNotEmpty()){
-                Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically){
-                    Box(Modifier.size(6.dp).border(1.dp,Paper.tick))
-                    Spacer(Modifier.width(8.dp))
-                    Text(pendingLifts.joinToString(" / "){t.exercises.getValue(it.fig).zh},
-                        style=Paper.caption,color=Paper.muted)
+        }
+        Spacer(Modifier.height(14.dp));Rule(true)
+        Row(Modifier.fillMaxWidth().padding(top=6.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){
+            Text("每日锻炼记录",style=Paper.title,modifier=Modifier.weight(1f))
+            Stamp("本月",selected=!showAllHistory){showAllHistory=false;regionFilter=null}
+            Stamp("全部",selected=showAllHistory){showAllHistory=true}
+        }
+        if(regionFilter!=null){
+            Row(Modifier.fillMaxWidth().padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(
+                    "仅看 $regionFilter ×",
+                    style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),
+                    color=Paper.positive,
+                    modifier=Modifier.clip(Paper.corner).background(Paper.tint)
+                        .clickable{regionFilter=null}.padding(horizontal=10.dp,vertical=6.dp)
+                )
+            }
+        }
+        val filteredSessions=remember(scopeSessions,regionFilter,t.exercises){
+            if(regionFilter==null)scopeSessions
+            else scopeSessions.filter{sess->sess.regionBreakdown(t.exercises).any{it.region==regionFilter}}
+        }
+        if(filteredSessions.isEmpty()){
+            Column(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                val emptyText=when{
+                    regionFilter!=null && showAllHistory -> "暂无「$regionFilter」部位训练记录"
+                    regionFilter!=null -> "本月无「$regionFilter」部位训练记录"
+                    showAllHistory -> "暂无训练记录"
+                    else -> "本月暂无训练记录"
+                }
+                Text(emptyText,style=Paper.caption.copy(fontSize=13.sp),color=Paper.muted)
+                QuietAction("前往今日训练开始记录 ›",color=Paper.positive,onClick=onGoToday)
+            }
+        } else {
+            filteredSessions.forEach{sess->
+                val parsed=runCatching{LocalDate.parse(sess.date)}.getOrNull()
+                val dateLabel=if(parsed!=null){
+                    val week="周"+"一二三四五六日"[parsed.dayOfWeek.value-1]
+                    if(showAllHistory)"${parsed.monthValue}/${parsed.dayOfMonth} $week" else "${parsed.monthValue}月${parsed.dayOfMonth}日 $week"
+                } else sess.date
+                val regions=sess.regionBreakdown(t.exercises)
+                Rule()
+                Column(
+                    Modifier.fillMaxWidth().heightIn(min=68.dp)
+                        .clickable{date=sess.date;detailDate=sess.date}
+                        .padding(vertical=12.dp),
+                    verticalArrangement=Arrangement.spacedBy(7.dp)
+                ){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text(dateLabel,style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.ink)
+                        if(sess.date==d.date){
+                            Spacer(Modifier.width(6.dp))
+                            Text("今日",style=Paper.caption.copy(fontSize=10.5.sp,fontWeight=FontWeight.SemiBold),
+                                color=Paper.positive,
+                                modifier=Modifier.background(Paper.tint,Paper.corner).padding(horizontal=5.dp,vertical=1.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(sess.title.ifBlank{"自由训练"},style=Paper.caption,color=Paper.muted,
+                            modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text("${kgText(sess.volume)} kg",style=Paper.number.copy(fontSize=13.sp),
+                            color=if(sess.count>0)Paper.ink else Paper.muted)
+                        Text(" ›",style=Paper.title,color=Paper.tick)
+                    }
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        FlowRow(
+                            modifier=Modifier.weight(1f),
+                            horizontalArrangement=Arrangement.spacedBy(6.dp),
+                            verticalArrangement=Arrangement.spacedBy(4.dp)
+                        ){
+                            regions.forEach{r->
+                                val isDone=sess.count>0 && r.completedSets>0
+                                val chipText=if(isDone)"${r.region} · ${r.completedSets}组" else "${r.region} · 计划"
+                                Text(
+                                    chipText,
+                                    style=Paper.caption.copy(fontSize=11.5.sp,
+                                        fontWeight=if(isDone)FontWeight.SemiBold else FontWeight.Normal),
+                                    color=if(isDone)Paper.positive else Paper.muted,
+                                    modifier=Modifier.clip(Paper.corner)
+                                        .background(if(isDone)Paper.tint else Paper.inset)
+                                        .padding(horizontal=7.dp,vertical=2.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("${sess.lifts.size} 动作 · ${sess.count} 组",style=Paper.micro,color=Paper.muted)
+                    }
                 }
             }
         }
