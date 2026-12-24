@@ -13,27 +13,43 @@ import org.json.JSONObject
 
 private fun JSONArray.objects()=List(length()){getJSONObject(it)}
 private fun JSONArray.numbers()=List(length()){getInt(it)}
-data class SetLine(val kg:String="",val reps:String="",val done:Boolean=false) {
+data class SetLine(val kg:String="",val reps:String="",val done:Boolean=false,val warmup:Boolean=false) : java.io.Serializable {
     val valid get()=kg.toBigDecimalOrNull()?.signum()?.let{it>=0}==true && (reps.toIntOrNull()?:0)>0
-    val grams get()=if(done && valid) kg.toBigDecimal().movePointRight(3).toLong()*reps.toLong() else 0L
+    val grams get()=if(done && valid && !warmup) kg.toBigDecimal().movePointRight(3).toLong()*reps.toLong() else 0L
     fun toggle(reference:SetLine):SetLine {
         if(done)return copy(done=false)
-        val filled=SetLine(kg.ifEmpty{reference.kg},reps.ifEmpty{reference.reps},true)
+        val filled=SetLine(kg.ifEmpty{reference.kg},reps.ifEmpty{reference.reps},true,warmup)
         return if(filled.valid)filled.copy(kg=filled.kg.toBigDecimal().stripTrailingZeros().toPlainString(),
             reps=filled.reps.toInt().toString()) else this
     }
 }
 fun kgText(grams:Long)=grams.toBigDecimal().movePointLeft(3).stripTrailingZeros().toPlainString()
 data class Lift(val fig:String,val goal:String="8-12",val sets:List<SetLine> = List(3){SetLine()},
-                val id:String=UUID.randomUUID().toString()){
-    val completed get()=sets.count { it.done }
+                val id:String=UUID.randomUUID().toString()):java.io.Serializable{
+    val completed get()=sets.count { it.done && !it.warmup }
+    val workingTotal get()=sets.count { !it.warmup }
+    val allDone get()=workingTotal>0 && completed==workingTotal
     val written get()=sets.any{it.kg.isNotEmpty() || it.reps.isNotEmpty()}
+    fun insertWarmup():Lift {
+        val at=sets.indexOfFirst{!it.warmup}.let{if(it<0)sets.size else it}
+        return copy(sets=sets.toMutableList().apply{add(at,SetLine(warmup=true))})
+    }
+    fun fewerSets():Lift {
+        val blank=sets.indexOfLast{it==SetLine()}
+        return if(workingTotal<=1 || blank<0)this else copy(sets=sets.filterIndexed{i,_->i!=blank})
+    }
+    fun replaceWith(newFig:String)=copy(fig=newFig,sets=sets.map{SetLine(warmup=it.warmup)})
 }
 data class Session(val date:String,val template:String="",val ordinal:Int=0,val title:String="自由训练",
-                   val lifts:List<Lift> = emptyList(),val doneStretches:Set<String> = emptySet()){
+                   val lifts:List<Lift> = emptyList(),val doneStretches:Set<String> = emptySet()):java.io.Serializable{
     val volume get()=lifts.sumOf { it.sets.sumOf(SetLine::grams) }
     val count get()=lifts.sumOf(Lift::completed)
     fun change(next:Lift)=copy(lifts=lifts.map {if(it.id==next.id)next else it})
+    fun move(id:String,delta:Int):Session{
+        val i=lifts.indexOfFirst{it.id==id}
+        if(i<0 || i+delta !in lifts.indices)return this
+        return copy(lifts=lifts.toMutableList().apply{add(i+delta,removeAt(i))})
+    }
 }
 data class Prescription(val fig:String,val sets:Int,val reps:String,val source:String)
 data class PlanDay(val title:String,val items:List<Prescription>)
@@ -48,11 +64,12 @@ data class Stretch(val id:String,val title:String,val group:String,val seconds:I
                    val targets:Map<String,List<Int>>){
     val dose get()="${seconds}s × $rounds"
 }
-data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<String,String>,val failed:Boolean=false){
+data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<String,String>,val failed:Boolean=false,
+                 val customDays:Map<Pair<String,Int>,PlanDay> = emptyMap()){
     val today get()=days[date]?:Session(date)
     val history get()=days.values.sortedByDescending{it.date}
     fun last(fig:String)=history.asSequence().filter{it.date<date}.flatMap { it.lifts.asReversed() }
-        .firstOrNull{it.fig==fig && it.completed>0}?.sets.orEmpty().filter{it.done}
+        .firstOrNull{it.fig==fig && it.completed>0}?.sets.orEmpty().filter{it.done && !it.warmup}
     fun next(plan:Plan):Int {
         val last=history.firstOrNull{it.date<=date && it.template==plan.code}?:return 0
         return (last.ordinal+if(last.count>0)1 else 0)%plan.days.size
@@ -63,7 +80,7 @@ data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<Stri
             val items=JSONArray()
             for(lift in day.lifts){
                 val sets=JSONArray()
-                for(s in lift.sets)sets.put(JSONObject().put("kg",s.kg).put("reps",s.reps).put("done",s.done))
+                for(s in lift.sets)sets.put(JSONObject().put("kg",s.kg).put("reps",s.reps).put("done",s.done).put("warmup",s.warmup))
                 items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal).put("sets",sets))
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
@@ -71,8 +88,18 @@ data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<Stri
                 .put("doneStretches",JSONArray(day.doneStretches.sorted())))
         }
         return JSONObject().put("version",1).put("sessions",entries).put("notes",JSONObject(notes))
+            .put("customDays",JSONArray(customDays.map{(key,day)->day.toCustomJson(key.first,key.second)}))
             .put("model",book.sex).put("favorites",JSONArray(book.favorites)).put("recent",JSONArray(book.recent())).toString(2)
     }
+}
+
+// Separate day keys keep the bundled template and source references intact across app updates.
+private const val CUSTOM="personal/"
+private fun PlanDay.toCustomJson(code:String,index:Int)=JSONObject().put("code",code).put("index",index)
+    .put("items",JSONArray(items.map{JSONObject().put("fig",it.fig).put("sets",it.sets).put("reps",it.reps)}))
+fun validGoal(value:String):Boolean{
+    if(!value.matches(Regex("[1-9][0-9]{0,2}(-[1-9][0-9]{0,2})?")))return false
+    return value.substringBefore('-').toInt()<=value.substringAfter('-').toInt()
 }
 
 class Training private constructor(private val context:Context,val db:TrainingDb,val catalog:Catalog){
@@ -80,7 +107,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         @Volatile private var instance:Training?=null
         fun open(context:Context):Training=instance ?: synchronized(this) {
             instance ?: create(context,Room.databaseBuilder(context.applicationContext,TrainingDb::class.java,"training.db")
-                .addMigrations(TrainingDb.MIGRATION_1_2).build())
+                .addMigrations(TrainingDb.MIGRATION_1_2,TrainingDb.MIGRATION_2_3).build())
                 .also {instance=it}
         }
         fun create(context:Context,db:TrainingDb)=Training(context.applicationContext,db,loadCatalog(context.assets))
@@ -124,7 +151,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         }
     }
     init {seed()}
-    val plans=dao.days().groupBy{it.code}.let { groups->
+    val originalPlans=dao.days().groupBy{it.code}.let { groups->
         dao.templates().map { t->
             Plan(t.code,t.name,t.source,groups.getValue(t.code).map { day->
                 val o=JSONObject(day.json)
@@ -134,6 +161,37 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             })
         }
     }
+    val plans get()=originalPlans.map{p->p.copy(days=p.days.mapIndexed{i,day->
+        diary.value.customDays[p.code to i] ?: day
+    })}
+    private fun customDay(code:String,index:Int,items:List<Prescription>):PlanDay{
+        val original=originalPlans.first{it.code==code}.days[index]
+        require(items.isNotEmpty() && items.all{it.fig in exercises && it.sets in 1..100 && validGoal(it.reps)})
+        return PlanDay(original.title,items)
+    }
+    private fun parseDay(o:JSONObject):Pair<Pair<String,Int>,PlanDay>{
+        val code=o.getString("code")
+        val index=o.getInt("index")
+        return (code to index) to customDay(code,index,o.getJSONArray("items").objects().map{
+            Prescription(it.getString("fig"),it.getInt("sets"),it.getString("reps"),"个人调整")
+        })
+    }
+    @Synchronized private fun setDay(code:String,index:Int,day:PlanDay?){
+        val old=state.value
+        val key=code to index
+        state.value=old.copy(customDays=if(day==null)old.customDays-key else old.customDays+(key to day))
+        queue{
+            if(day==null)dao.deleteDay(CUSTOM+code,index)
+            else dao.day(WorkoutTemplateDay().also{
+                it.code=CUSTOM+code;it.ordinal=index;it.json=day.toCustomJson(code,index).toString()
+            })
+        }
+    }
+    fun savePlanDay(draft:Session){
+        val items=draft.lifts.map{Prescription(it.fig,it.workingTotal,it.goal,"个人调整")}
+        setDay(draft.template,draft.ordinal,customDay(draft.template,draft.ordinal,items))
+    }
+    fun resetPlanDay(code:String,index:Int)=setDay(code,index,null)
     val stretches=dao.stretches().map { row->
         val o=JSONObject(row.json)
         fun s(k:String)=o.getString(k)
@@ -144,9 +202,13 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         val logs=dao.logs().groupBy{it.itemId}
         val items=dao.items().groupBy{it.date}
         val sessions=dao.sessions().associate{ d->d.date to Session(d.date,d.template,d.ordinal,d.title,
-            items[d.date].orEmpty().map { i->Lift(i.fig,i.goal,logs.getValue(i.id).map{SetLine(it.weight,it.reps,it.done)},i.id) },
+            items[d.date].orEmpty().map { i->Lift(i.fig,i.goal,logs.getValue(i.id).map{SetLine(it.weight,it.reps,it.done,it.warmup)},i.id) },
             d.doneStretches.split(',').filter{it.isNotEmpty()}.toSet())}
-        return Diary(LocalDate.now().toString(),sessions,dao.notes().filter{it.cue.isNotBlank()}.associate{it.fig to it.cue})
+        val custom=dao.days().filter{it.code.startsWith(CUSTOM)}.mapNotNull{
+            runCatching{parseDay(JSONObject(it.json))}.getOrNull()
+        }.toMap()
+        return Diary(LocalDate.now().toString(),sessions,dao.notes().filter{it.cue.isNotBlank()}.associate{it.fig to it.cue},
+            customDays=custom)
     }
     private val state=MutableStateFlow(restore())
     val diary=state.asStateFlow()
@@ -178,6 +240,22 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         state.value=old.copy(days=old.days+(date to next))
         queue{persist(next)}
     }
+    @Synchronized fun deleteSession(date:String){
+        val old=state.value
+        state.value=old.copy(days=old.days-date)
+        queue{dao.deleteSession(date)}
+    }
+    @Synchronized fun reuseSessionToToday(sourceDate:String):Boolean{
+        val old=state.value
+        val src=old.days[sourceDate] ?: return false
+        if(src.lifts.isEmpty())return false
+        val cloned=src.lifts.map{l->
+            Lift(l.fig,l.goal,l.sets.map{SetLine(warmup=it.warmup)})
+        }
+        val next=Session(old.date,src.template,src.ordinal,src.title,cloned)
+        edit(next)
+        return true
+    }
     fun awaitWrites(){writer.submit{}.get()}
     fun closeForTest(){awaitWrites();writer.shutdown();db.close()}
     private fun persist(day:Session){
@@ -192,7 +270,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                     id=lift.id;date=day.date;fig=lift.fig;position=index;goal=lift.goal
                 })
                 dao.sets(lift.sets.mapIndexed { i,s->WorkoutSetLog().apply{
-                    itemId=lift.id;position=i;weight=s.kg;reps=s.reps;done=s.done
+                    itemId=lift.id;position=i;weight=s.kg;reps=s.reps;done=s.done;warmup=s.warmup
                 }})
             }
         }
@@ -222,7 +300,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             val items=JSONArray()
             for(lift in day.lifts){
                 val sets=JSONArray()
-                for(s in lift.sets)sets.put(JSONObject().put("kg",s.kg).put("reps",s.reps).put("done",s.done))
+                for(s in lift.sets)sets.put(JSONObject().put("kg",s.kg).put("reps",s.reps).put("done",s.done).put("warmup",s.warmup))
                 items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal).put("sets",sets))
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
@@ -246,7 +324,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                 val parsedSets=buildList {
                     for(j in 0 until setsArr.length()){
                         val s=setsArr.optJSONObject(j) ?: continue
-                        val line=SetLine(s.optString("kg"),s.optString("reps"),s.optBoolean("done",false))
+                        val line=SetLine(s.optString("kg"),s.optString("reps"),s.optBoolean("done",false),s.optBoolean("warmup",false))
                         add(if(line.done && !line.valid) line.copy(done=false) else line)
                     }
                 }.ifEmpty { listOf(SetLine()) }
@@ -315,6 +393,9 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         root.optJSONArray("recent")?.let{arr->
             val rec=buildList { for(i in 0 until arr.length())arr.optString(i).takeIf{it in exercises}?.let(::add) }
             if(rec.isNotEmpty())book.setRecent(rec)
+        }
+        root.optJSONArray("customDays")?.objects()?.forEach { row->
+            runCatching{parseDay(row)}.getOrNull()?.let{(key,day)->setDay(key.first,key.second,day)}
         }
         return mergeRemote(parsedSessions,parsedNotes)
     }
@@ -394,5 +475,119 @@ fun Session.regionCalendarLabel(exercises:Map<String,Exercise>):String{
             "核心"->"核"
             else->r.region
         }
+    }
+}
+
+data class RegionLoad(val region:String,val workingSets7d:Int,val daysSinceLast:Int?,val status:String)
+
+fun Diary.rolling7DayLoad(exercises:Map<String,Exercise>):List<RegionLoad>{
+    val today=runCatching{LocalDate.parse(date)}.getOrNull() ?: return emptyList()
+    val start7=today.minusDays(6)
+    val start28=today.minusDays(27)
+    val sets7=mutableMapOf<String,Int>()
+    val lastDate=mutableMapOf<String,LocalDate>()
+    for(sess in history){
+        if(sess.count<=0)continue
+        val d=runCatching{LocalDate.parse(sess.date)}.getOrNull() ?: continue
+        if(d.isAfter(today) || d.isBefore(start28))continue
+        for(lift in sess.lifts){
+            val doneWorking=lift.completed
+            if(doneWorking<=0)continue
+            val region=exercises[lift.fig]?.region ?: continue
+            if(!d.isBefore(start7)) sets7[region]=(sets7[region]?:0)+doneWorking
+            val prev=lastDate[region]
+            if(prev==null || d.isAfter(prev)) lastDate[region]=d
+        }
+    }
+    return listOf("胸","背","肩","腿","臀","手臂","核心").map{region->
+        val count=sets7[region]?:0
+        val ago=lastDate[region]?.let{java.time.temporal.ChronoUnit.DAYS.between(it,today).toInt()}
+        val status=when{
+            ago!=null && ago<=1 -> "恢复中"
+            count>=10 -> "达标"
+            count>0 -> "可加练"
+            else -> "待练"
+        }
+        RegionLoad(region,count,ago,status)
+    }
+}
+
+data class ExercisePoint(
+    val date:String,
+    val bestKg:Double,
+    val bestReps:Int,
+    val est1RmKg:Double,
+    val volumeGrams:Long,
+    val sets:Int
+)
+
+data class ExercisePersonalStats(
+    val fig:String,
+    val lastDate:String,
+    val lastBestLabel:String,
+    val best1RmKg:Double,
+    val bestWeightKg:Double,
+    val sessions:Int,
+    val points:List<ExercisePoint>
+)
+
+fun Diary.exerciseStats(fig:String):ExercisePersonalStats?{
+    val points=buildList {
+        for(sess in history.asReversed()){
+            val done=sess.lifts.filter{it.fig==fig}.flatMap{it.sets}.filter{it.done && !it.warmup && it.valid}
+            if(done.isEmpty())continue
+            val bestSet=done.maxByOrNull{s->
+                val kg=s.kg.toDoubleOrNull()?:0.0
+                val reps=s.reps.toIntOrNull()?:0
+                if(kg>0.0) (if(reps<=1) kg else kg*(1.0+reps/30.0)) else reps.toDouble()*0.001
+            } ?: continue
+            val kg=bestSet.kg.toDoubleOrNull()?:0.0
+            val reps=bestSet.reps.toIntOrNull()?:0
+            val est1rm=if(kg>0.0) (if(reps<=1) kg else kg*(1.0+reps/30.0)) else 0.0
+            add(ExercisePoint(
+                date=sess.date,
+                bestKg=kg,
+                bestReps=reps,
+                est1RmKg=est1rm,
+                volumeGrams=done.sumOf(SetLine::grams),
+                sets=done.size
+            ))
+        }
+    }
+    if(points.isEmpty())return null
+    val latest=points.last()
+    val latestKg=latest.bestKg.toBigDecimal().stripTrailingZeros().toPlainString()
+    val lastLabel=if(latest.bestKg>0.0) "$latestKg×${latest.bestReps}" else "自重×${latest.bestReps}"
+    return ExercisePersonalStats(
+        fig=fig,
+        lastDate=latest.date,
+        lastBestLabel=lastLabel,
+        best1RmKg=points.maxOf{it.est1RmKg},
+        bestWeightKg=points.maxOf{it.bestKg},
+        sessions=points.size,
+        points=points.takeLast(12)
+    )
+}
+
+fun Diary.localDigest28d(exercises:Map<String,Exercise>):String{
+    val today=runCatching{LocalDate.parse(date)}.getOrNull() ?: return ""
+    val cutoff=today.minusDays(27)
+    val recent=history.filter{s->
+        s.count>0 && runCatching{LocalDate.parse(s.date)}.getOrNull()?.let{!it.isBefore(cutoff) && !it.isAfter(today)}==true
+    }
+    if(recent.isEmpty())return "近28天暂无已完成训练。"
+    val regionSets=recent.monthlyRegionStats(exercises).take(5).joinToString("、"){"${it.region}${it.completedSets}组"}
+    val topLifts=recent.flatMap{it.lifts}.filter{it.completed>0}
+        .groupBy{it.fig}.entries.sortedByDescending{it.value.sumOf(Lift::completed)}.take(4)
+        .mapNotNull{(fig,listL)->
+            val ex=exercises[fig] ?: return@mapNotNull null
+            val best=listL.flatMap{it.sets}.filter{it.done && !it.warmup && it.valid}.maxByOrNull{it.grams}
+            if(best!=null) "${ex.zh}${best.kg}kg×${best.reps}" else ex.zh
+        }.joinToString("、")
+    return buildString {
+        append("近28天共练 ${recent.size} 天")
+        if(regionSets.isNotEmpty())append("，部位有效组：$regionSets")
+        if(topLifts.isNotEmpty())append("；高频动作：$topLifts")
+        append("。")
     }
 }

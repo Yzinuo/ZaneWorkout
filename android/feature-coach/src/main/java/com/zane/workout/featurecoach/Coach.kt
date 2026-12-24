@@ -25,21 +25,30 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.zane.workout.coreanatomy3d.AnatomyStage
 
-@Composable fun Coach(t:Training,e:Exercise,back:()->Unit){
+@Composable fun Coach(t:Training,e:Exercise,back:()->Unit,initialObservation:Observation?=null,
+                      initialStep:Int?=null){
     val ctx=LocalContext.current
     val focus=LocalFocusManager.current
     val scope=rememberCoroutineScope()
     val sex=t.book.sex
     val nodes=t.catalog.nodes.getValue(sex)
-    val binding=e.roles.getValue(sex)
-    val display=remember(e,sex){e.copy(roles=mapOf(sex to binding.copy(symptom=true)))}
     var tags by rememberSaveable{mutableStateOf(listOf<String>())}
+    var observation by rememberSaveable(e.fig){mutableStateOf(initialObservation)}
+    var stepIndex by rememberSaveable(e.fig){mutableStateOf(initialStep)}
+    val step=stepIndex?.let{e.lesson.faults.getOrNull(it)}
+    val binding=remember(e,sex,step,nodes){
+        val base=e.roles.getValue(sex)
+        step?.binding(base,nodes) ?: base
+    }
+    val display=remember(e,sex,binding){e.copy(roles=mapOf(sex to binding.copy(symptom=true)))}
     var note by rememberSaveable{mutableStateOf("")}
     var feedback by rememberSaveable{mutableStateOf("")}
     var point by rememberSaveable{mutableStateOf<Int?>(null)}
@@ -56,6 +65,8 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
     var saved by remember{mutableStateOf(false)}
     var undo by remember{mutableStateOf("")}
     val scroll=rememberScrollState()
+    val unsafe=redFlag((tags+note+feedback).joinToString(" "))
+    fun local(why:String)=offline(e,sex,point,why,tags,observation,step)
     fun edit(value:String){
         if(follow)feedback=value.take(500) else note=value.take(500)
     }
@@ -64,7 +75,7 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
     }
     fun submit(){
         if(busy || alert)return
-        if(redFlag((tags+note+feedback).joinToString(" "))){alert=true;return}
+        if(unsafe){alert=true;return}
         focus.clearFocus()
         val previous=if(follow)answer?.previous else null
         val input=feedback.ifBlank{"试过后仍不对"}
@@ -72,11 +83,11 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
         message=""
         scope.launch {
             val next=try{
-                Config.read(ctx).request(t,e,sex,point,tags,note,previous,input)
+                Config.read(ctx).request(t,e,sex,point,tags,note,previous,input,observation,step)
             }catch(x:CancellationException){throw x}
-            catch(_:SecurityException){offline(e,sex,point,"请检查服务令牌",tags)}
-            catch(_:IllegalArgumentException){offline(e,sex,point,"依据未通过核对",tags)}
-            catch(_:Exception){offline(e,sex,point,"未取得服务结果",tags)}
+            catch(_:SecurityException){local("请检查服务令牌")}
+            catch(_:IllegalArgumentException){local("依据未通过核对")}
+            catch(_:Exception){local("未取得服务结果")}
             busy=false
             if(next.stop){alert=true;return@launch}
             answer=next
@@ -91,10 +102,12 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
         }
     }
     val result=answer
-    val compare=result?.compare==true
+    val compare=if(step!=null)result!=null && binding.compensation.isNotEmpty() else result?.compare==true
     val primeSummary=remember(sex,e.fig){nodes.summary(binding.prime)}
     Column(Modifier.fillMaxSize().background(Paper.canvas).imePadding()){
         TopBar(e.zh,primeSummary,back)
+        if(unsafe && !alert)Text(STOP,style=Paper.label,color=Paper.warning,
+            modifier=Modifier.fillMaxWidth().background(Paper.warnFill).padding(12.dp))
         if(alert){
             Column(Modifier.verticalScroll(rememberScrollState()).padding(Paper.gutter),
                 verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -176,7 +189,7 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                                 val chosen=tag in tags
                                                 val warn=redFlag(tag)
                                                 Box(Modifier.weight(1f).heightIn(min=52.dp)
-                                                    .background(when{warn->Paper.warnFill; chosen->Paper.action; else->Paper.elevated})
+                                                    .background(when{chosen && warn->Paper.warnFill; chosen->Paper.action; else->Paper.elevated})
                                                     .clickable{
                                                         if(!busy) {
                                                             if(warn)alert=true
@@ -185,7 +198,7 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                                     }.padding(horizontal=10.dp),contentAlignment=Alignment.Center){
                                                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                                                         if(warn && !chosen){
-                                                            Box(Modifier.size(5.dp).background(Paper.warning))
+                                                            Box(Modifier.size(6.dp).border(1.2.dp,Paper.warning,androidx.compose.foundation.shape.CircleShape))
                                                             Spacer(Modifier.width(6.dp))
                                                         }
                                                         Text(tag,style=Paper.label.copy(fontWeight=if(chosen)FontWeight.SemiBold else FontWeight.Normal),
@@ -196,6 +209,21 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                             }
                                         }
                                     }
+                                }
+                                if(step!=null){
+                                    Text("正在检查 · "+step.label,style=Paper.caption,color=Paper.positive)
+                                    Text(step.why,style=Paper.label)
+                                    QuietAction("改为整组自查",color=Paper.muted){if(!busy)stepIndex=null}
+                                }else{
+                                Text(e.lesson.question,style=Paper.subtitle)
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Observation.entries.forEach { choice->
+                                        OutlineAction(choice.label,observation==choice,Modifier.weight(1f),fillWidth=true){
+                                            if(!busy)observation=if(observation==choice)null else choice
+                                        }
+                                    }
+                                }
+                                observation?.let{if(!unsafe)Text(e.lesson.response(it),style=Paper.label,color=Paper.positive)}
                                 }
                                 val selected=point
                                 val plateRes=LocalPlate.current(e.fig)
@@ -210,7 +238,7 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                         } else {
                                             Text("点模型标出",style=Paper.caption,color=Paper.muted)
                                             Spacer(Modifier.width(8.dp))
-                                            QuietAction("定位"+nodes.summary(binding.compensation).substringBefore(" · "),
+                                            if(binding.compensation.isNotEmpty())QuietAction("定位"+nodes.summary(binding.compensation).substringBefore(" · "),
                                                 color=Paper.brass,modifier=Modifier.weight(1f)){
                                                 if(!busy){point=binding.compensation.first();reset++}
                                             }
@@ -219,15 +247,19 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                         QuietAction("收起 3D",color=Paper.muted,align=Alignment.CenterEnd){stage=false}
                                     }
                                 } else {
-                                    Box(Modifier.fillMaxWidth().height(184.dp).clip(Paper.card)
+                                    Box(Modifier.fillMaxWidth().height(216.dp).clip(Paper.card)
                                         .graphPaper().border(1.dp,Paper.rule,Paper.card)
                                         .clickable{stage=true},contentAlignment=Alignment.Center){
                                         if(plateRes!=0){
+                                            val darkDim=remember{
+                                                ColorFilter.colorMatrix(ColorMatrix().apply{setToScale(0.76f,0.73f,0.70f,1f)})
+                                            }
                                             androidx.compose.foundation.Image(
                                                 androidx.compose.ui.res.painterResource(plateRes),
                                                 null,
-                                                Modifier.fillMaxHeight().padding(vertical=6.dp),
-                                                contentScale=androidx.compose.ui.layout.ContentScale.Fit
+                                                Modifier.size(196.dp),
+                                                contentScale=androidx.compose.ui.layout.ContentScale.Fit,
+                                                colorFilter=if(Paper.dark)darkDim else null
                                             )
                                         }
                                         Row(Modifier.align(Alignment.BottomCenter).padding(bottom=10.dp)
@@ -287,10 +319,14 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                     }
                                 }
                             }
+                            if(observation==Observation.YES)
+                                Text(e.lesson.mistake,style=Paper.label,modifier=Modifier.padding(bottom=6.dp))
+                            if(step==null)Text("复查 · "+e.lesson.check,
+                                style=Paper.label,color=Paper.positive)
                             if(compare){
                                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(Paper.corner)
                                     .background(Paper.elevated).border(1.dp,Paper.rule,Paper.corner)){
-                                    listOf((if(e.proofs.size==1)"参与对照" else "可能代偿") to binding.compensation,
+                                    listOf((if(step!=null || e.proofs.size==1)"参与对照" else "可能代偿") to binding.compensation,
                                         "目标肌" to binding.prime).forEachIndexed{i,(title,ids)->
                                         if(i==1)Box(Modifier.width(1.dp).fillMaxHeight().background(Paper.rule))
                                         Column(Modifier.weight(1f).clickable{
@@ -318,28 +354,36 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                         Text(nodes.summary(binding.prime),style=Paper.label,color=Paper.ink,
                                             maxLines=1,overflow=TextOverflow.Ellipsis)
                                     }
-                                    VerticalRule(24.dp)
-                                    Box(Modifier.heightIn(min=48.dp)
+                                    if(binding.compensation.isNotEmpty()){
+                                        VerticalRule(24.dp)
+                                        Box(Modifier.heightIn(min=48.dp)
                                         .clickable{marked=binding.compensation.first();reset++;stage=true}
                                         .padding(horizontal=12.dp),contentAlignment=Alignment.Center){
-                                        Text("＋ 标出代偿",style=Paper.caption,color=Paper.muted)
+                                            Text("＋ 标出代偿",style=Paper.caption,color=Paper.muted)
+                                        }
                                     }
                                 }
                             }
                             Rule()
-                            val citTitle=if(result.proofs.isNotEmpty())"《推拿按摩的解剖学基础》附录" else "教材依据"
+                            val sources=(listOf(e.lesson.reading.source.removeSuffix(".pdf"))+result.citations.map{it.source.substringBefore("（").removeSuffix(".pdf").removeSuffix(".epub")}).distinct()
+                            val citTitle=if(sources.isNotEmpty()) sources.take(2).joinToString(" · ") else "教材依据"
                             Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{expanded=!expanded},
                                 verticalAlignment=Alignment.CenterVertically){
                                 Text(citTitle,style=Paper.caption.copy(fontSize=13.sp),
                                     color=Paper.muted,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Text(if(expanded)"收起" else "展开 ›",style=Paper.caption.copy(fontSize=13.sp),color=Paper.ink)
+                                Text(if(expanded)"收起 ▴" else "展开 ▾",style=Paper.caption.copy(fontSize=13.sp),color=Paper.ink)
                             }
                             if(expanded){
                                 Text(result.reason,style=Paper.label)
-                                result.proofs.forEach{
-                                    Text("p."+it.page+"  ·  "+it.key,style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),
+                                Text(e.lesson.reading.scope+" · 教材要旨",style=Paper.caption,color=Paper.positive,modifier=Modifier.padding(top=10.dp))
+                                Text(e.lesson.reading.summary,style=Paper.label)
+                                Text(e.lesson.reading.reference,style=Paper.caption,color=Paper.muted)
+                                result.citations.forEach{cit->
+                                    val cleanSrc=cit.source.substringBefore("（").removeSuffix(".pdf").removeSuffix(".epub")
+                                    Text(listOf(cleanSrc,cit.locator,cit.section).filter{it.isNotBlank()}.joinToString(" · "),
+                                        style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),
                                         color=Paper.brass,modifier=Modifier.padding(top=6.dp))
-                                    Text(it.excerpt,style=Paper.caption.copy(fontSize=13.sp,lineHeight=19.sp))
+                                    Text(cit.excerpt,style=Paper.caption.copy(fontSize=13.sp,lineHeight=19.sp))
                                 }
                             }
                         }
@@ -357,7 +401,8 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                 val openCoach=LocalCoach.current
                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                                     QuietAction("仅查本机教材",color=Paper.ink,align=Alignment.Center,modifier=Modifier.weight(1f)){
-                                        if(!busy){answer=offline(e,sex,point,"本机",tags);marked=null;reset++;stage=true;scrollToTop(scope,scroll)}
+                                        if(unsafe)alert=true
+                                        else if(!busy){answer=local("本机");marked=null;reset++;stage=true;scrollToTop(scope,scroll)}
                                     }
                                     VerticalRule(16.dp)
                                     QuietAction("跨全书自由提问 ›",color=Paper.muted,align=Alignment.Center,modifier=Modifier.weight(1f)){
@@ -376,7 +421,7 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                     }
                                 }
                             } else {
-                                PrimaryAction("试了一组 · 有感觉了",Modifier.fillMaxWidth()){
+                                PrimaryAction("试了一组 · 有感觉了",Modifier.fillMaxWidth(),enabled=!redFlag(result.cues.joinToString(" "))){
                                     val cue=result.cues.joinToString(" · ")
                                     undo=t.book.note(e.fig)
                                     t.book.save(e.fig,cue)

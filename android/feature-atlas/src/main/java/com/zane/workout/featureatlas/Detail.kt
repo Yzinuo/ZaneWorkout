@@ -29,9 +29,12 @@ import kotlin.math.*
 
 @Composable fun Detail(e:Exercise,nodes:Map<Int,Node>,sex:String,book:Notebook,initialCue:Int?,favorite:Boolean,
     toggleFavorite:()->Unit,switch:()->Unit,back:()->Unit,add:(()->Unit)?=null,noted:(String,String)->Unit,
-    savedNote:String=book.note(e.fig)) {
+    savedNote:String=book.note(e.fig),stats:ExercisePersonalStats?=null) {
     val guides=remember(e){ e.guides }
-    var issue by rememberSaveable { mutableStateOf(initialCue) }
+    val faults=e.lesson.faults
+    var issue by rememberSaveable(e.fig) { mutableStateOf(initialCue?.let { index->
+        faults.indexOfFirst { it.label==guides.getOrNull(index)?.label }.coerceAtLeast(0)
+    }) }
     var tab by rememberSaveable { mutableIntStateOf(if(initialCue==null)0 else 2) }
     var note by remember { mutableStateOf(savedNote) }
     LaunchedEffect(savedNote){ note=savedNote }
@@ -51,9 +54,13 @@ import kotlin.math.*
     var animated by remember { mutableStateOf(e.motion!=null) }
     var ready by remember(sex,motionMode){mutableStateOf(false)}
     var safety by rememberSaveable { mutableStateOf(false) }
-    val binding=e.roles.getValue(sex)
-    val cue=issue?.let(guides::get)
-    val compare=tab==2 && cue?.compare==true
+    val fault=faults[issue ?: 0]
+    val binding=remember(e,sex,tab,fault,nodes){
+        val base=e.roles.getValue(sex)
+        if(tab==2)fault.binding(base,nodes) else base
+    }
+    val display=remember(e,sex,binding){e.copy(roles=e.roles+(sex to binding))}
+    val compare=tab==2 && binding.compensation.isNotEmpty()
     val preset=if(compare)binding.compare else binding.normal
     fun save(value:String){ book.save(e.fig,value);note=value.trim();noted(e.fig,note) }
     fun clearSelection(){marked=null;inspecting=false}
@@ -96,9 +103,8 @@ import kotlin.math.*
                 else->changeTab(0) }
         }
         Column(Modifier.fillMaxWidth().height(top).graphPaper()) {
-            Row(Modifier.fillMaxWidth().background(Paper.canvas).heightIn(min=48.dp).padding(horizontal=14.dp),
-                verticalAlignment=Alignment.CenterVertically) {
-                Row(Modifier.heightIn(min=48.dp).clickable(onClick=back).padding(end=10.dp),
+            Box(Modifier.fillMaxWidth().background(Paper.canvas).heightIn(min=48.dp).padding(horizontal=14.dp)) {
+                Row(Modifier.align(Alignment.CenterStart).heightIn(min=48.dp).clickable(onClick=back).padding(end=10.dp),
                     verticalAlignment=Alignment.CenterVertically){
                     Canvas(Modifier.size(8.dp,12.dp)){
                         val sw=1.5.dp.toPx()
@@ -111,17 +117,19 @@ import kotlin.math.*
                 Text(e.fig+" · "+e.en,fontFamily=Paper.latin,fontSize=15.sp,color=Paper.muted,
                     maxLines=1,overflow=TextOverflow.Ellipsis,
                     textAlign=androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier=Modifier.weight(1f).padding(horizontal=8.dp))
-                if(motionMode && animated){
-                    OutlineAction("回解剖",onClick=::rest)
-                }
-                if(add!=null){
-                    if(motionMode && animated)Spacer(Modifier.width(8.dp))
-                    OutlineAction("加入今日",selected=true,onClick=add)
+                    modifier=Modifier.align(Alignment.Center).padding(horizontal=92.dp))
+                Row(Modifier.align(Alignment.CenterEnd),verticalAlignment=Alignment.CenterVertically){
+                    if(motionMode && animated){
+                        OutlineAction("回解剖",onClick=::rest)
+                    }
+                    if(add!=null){
+                        if(motionMode && animated)Spacer(Modifier.width(8.dp))
+                        OutlineAction("加入今日",selected=true,onClick=add)
+                    }
                 }
             }
             Box(Modifier.weight(1f).clipToBounds()) {
-                AnatomyStage(e,sex,nodes,marked,compare,peel,reset,flip,reveal,0f,playhead={progress},
+                AnatomyStage(display,sex,nodes,marked,compare,peel,reset,flip,reveal,0f,playhead={progress},
                     enableClips=true,moving=motionMode,onReady={ready=it},
                     onPick={ id->if(motionMode)playing=false;marked=if(id==marked)null else id;inspecting=false },
                     onAnimation={animated=it;if(!it)motionMode=false},overlay={
@@ -129,7 +137,7 @@ import kotlin.math.*
                             Legend(compare)
                             if(!animated)JointArc(binding.rom,progress,e.joint)
                             if(!motionMode){
-                                Column(Modifier.align(Alignment.CenterEnd).padding(end=8.dp,top=16.dp),
+                                Column(Modifier.align(Alignment.CenterEnd).padding(end=14.dp,top=16.dp),
                                     verticalArrangement=Arrangement.spacedBy(8.dp),horizontalAlignment=Alignment.End){
                                     Column(Modifier.width(52.dp).clip(Paper.corner)
                                         .background(Paper.elevated.copy(alpha=.92f))
@@ -163,7 +171,7 @@ import kotlin.math.*
                     val side=if(picked.x>0.2)"左" else if(picked.x<-.2)"右" else ""
                     val role=when(picked.id){
                         in binding.prime->"主动"
-                        in binding.compensation->if(compare)"可能代偿" else ""
+                        in binding.compensation->if(compare)"参与对照" else ""
                         in binding.synergist->"协同"
                         in binding.stabilizer->"稳定"
                         else->""
@@ -276,6 +284,16 @@ import kotlin.math.*
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal=Paper.gutter)) {
                 when(tab) {
                     0->{
+                        if(stats!=null){
+                            val rm=if(stats.best1RmKg>0.0) " · 估 1RM "+String.format(java.util.Locale.US,"%.1f",stats.best1RmKg)+" kg" else ""
+                            Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                Box(Modifier.size(6.dp).background(Paper.positive))
+                                Spacer(Modifier.width(7.dp))
+                                Text("上次 ${stats.lastBestLabel}$rm · ${stats.sessions} 次",
+                                    style=Paper.number.copy(fontSize=12.sp),color=Paper.positive)
+                            }
+                            Rule()
+                        }
                         if(note.isNotBlank()){
                             Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
                                 Box(Modifier.width(2.dp).height(26.dp).background(Paper.brass))
@@ -288,86 +306,61 @@ import kotlin.math.*
                             QuietAction("撤销删除个人口令",color=Paper.ink){save(undoNote.orEmpty());undoNote=null}
                             Rule()
                         }
-                        e.verified.forEachIndexed { i,text->
-                            Row(Modifier.padding(vertical=12.dp)) {
-                                Text("0${i+1}",style=Paper.micro,color=Paper.brass,
-                                    modifier=Modifier.width(28.dp).alignByBaseline())
-                                Text(text,style=MaterialTheme.typography.bodyLarge,
-                                    modifier=Modifier.weight(1f).alignByBaseline())
-                            }
-                            Rule()
-                        }
+                        LessonNotes(e,animated,openFault=::showIssue,seek={time->
+                            clearSelection();motionMode=true;progress=time;playing=false;dock=1
+                        },focusMuscle={
+                            changeTab(1);inspect(binding.prime.first());dock=1
+                        })
                         if(note.isBlank()){
                             QuietAction("＋ 记一条个人口令",color=Paper.ink){editing=true}
                             Rule()
                         }
-                        Text(e.fig+"  /  "+e.en,fontFamily=Paper.latin,fontSize=17.sp,color=Paper.muted,
-                            modifier=Modifier.padding(top=16.dp,bottom=2.dp))
-                        BookRows(e)
+
                     }
                     1->MuscleList(nodes,binding,marked,inspecting){ id->
                         inspect(id)
                     }
                     2->{
-                        IssueOptions(guides,issue,::showIssue){safety=true;playing=false}
+                        val coach=LocalCoach.current
+                        IssueOptions(faults,issue ?: 0,::showIssue){safety=true;playing=false}
                         Rule()
-                        if(cue!=null){
-                            Text(cue.label,Modifier.padding(top=12.dp),style=Paper.caption,color=Paper.brass)
-                            Text(cue.change,style=Paper.title.copy(fontSize=19.sp),modifier=Modifier.padding(top=2.dp))
-                            Text("观察  "+cue.check,Modifier.padding(top=6.dp,bottom=8.dp),style=Paper.label,color=Paper.muted)
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                                horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                                when {
-                                    note!=cue.change->OutlineAction(if(note.isBlank())"记住这条" else "替换口令",true){
-                                        undoNote=note
-                                        save(cue.change)
-                                    }
-                                    undoNote!=null->OutlineAction("已记住 · 撤销",true){save(undoNote.orEmpty());undoNote=null}
-                                    else->OutlineAction("已记住 · 编辑",true){editing=true}
+                        FaultExplanation(fault)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                            when {
+                                note!=fault.cue->OutlineAction(if(note.isBlank())"记住这条" else "替换口令",true){
+                                    undoNote=note
+                                    save(fault.cue)
                                 }
-                                QuietAction("返回要点"){changeTab(0)}
+                                undoNote!=null->OutlineAction("已记住 · 撤销",true){save(undoNote.orEmpty());undoNote=null}
+                                else->OutlineAction("已记住 · 编辑",true){editing=true}
                             }
-                            if(compare){
-                                Spacer(Modifier.height(6.dp))
-                                Rule()
-                                Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                                    listOf((if(e.proofs.size==1)"参与对照" else "可能代偿") to binding.compensation,"目标肌" to binding.prime).forEachIndexed { i,(label,ids)->
-                                        if(i==1)VerticalRule(34.dp)
-                                        Column(Modifier.weight(1f).clickable{inspect(ids.first())}
-                                            .padding(start=if(i==1)14.dp else 0.dp,end=if(i==0)10.dp else 0.dp,top=8.dp,bottom=8.dp)) {
-                                            Row(verticalAlignment=Alignment.CenterVertically){
-                                                Box(Modifier.size(6.dp).background(if(i==0)Paper.warning else Paper.positive))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("$label ›",style=Paper.caption.copy(fontSize=13.sp),
-                                                    color=if(i==0)Paper.warning else Paper.positive)
-                                            }
-                                            Text(nodes.summary(ids),style=Paper.label,modifier=Modifier.padding(top=4.dp))
-                                        }
-                                    }
-                                }
-                            }
-                            Rule()
-                        }else{
-                            val fault=e.error.substringBefore('，')
-                            val checkHint=e.error.substringAfter('，',"")
-                            Row(Modifier.fillMaxWidth().clickable{showIssue(guides.indexOfFirst{it.compare})}
-                                .padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
-                                Box(Modifier.width(2.dp).height(if(checkHint.isNotEmpty())36.dp else 22.dp).background(Paper.warning))
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)){
-                                    Text(fault,style=Paper.subtitle)
-                                    if(checkHint.isNotEmpty())Text(checkHint,style=Paper.caption.copy(fontSize=13.sp),
-                                        color=Paper.muted,modifier=Modifier.padding(top=2.dp))
-                                }
-                                Text("›",style=Paper.title,color=Paper.tick,
-                                    modifier=Modifier.padding(start=10.dp))
-                            }
-                            Rule()
+                            QuietAction("带入纠偏 ›"){coach(e.fig+":step:"+(issue ?: 0))}
                         }
-                        BookRows(e)
+                        if(compare){
+                            Spacer(Modifier.height(6.dp))
+                            Rule()
+                            Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                                listOf("参与对照" to binding.compensation,"目标肌" to binding.prime).forEachIndexed { i,(label,ids)->
+                                    if(i==1)VerticalRule(34.dp)
+                                    Column(Modifier.weight(1f).clickable{inspect(ids.first())}
+                                        .padding(start=if(i==1)14.dp else 0.dp,end=if(i==0)10.dp else 0.dp,top=8.dp,bottom=8.dp)) {
+                                        Row(verticalAlignment=Alignment.CenterVertically){
+                                            Box(Modifier.size(6.dp).background(if(i==0)Paper.warning else Paper.positive))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("$label ›",style=Paper.caption.copy(fontSize=13.sp),
+                                                color=if(i==0)Paper.warning else Paper.positive)
+                                        }
+                                        Text(nodes.summary(ids),style=Paper.label,modifier=Modifier.padding(top=4.dp))
+                                    }
+                                }
+                            }
+                        }
+                        Rule()
+                        BookRows(e,fault)
                     }
                 }
-                Spacer(Modifier.height(34.dp))
+                Spacer(Modifier.height(48.dp))
             }
         }
         if(safety) {
@@ -393,8 +386,9 @@ import kotlin.math.*
         horizontalAlignment=Alignment.CenterHorizontally,
         verticalArrangement=Arrangement.Center){
         if(isToggle){
-            Box(Modifier.size(5.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                .background(if(active) Paper.positive else Paper.strong))
+            Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if(active) Paper.positive else Color.Transparent)
+                .border(1.dp,if(active) Paper.positive else Paper.muted,androidx.compose.foundation.shape.CircleShape))
             Spacer(Modifier.height(3.dp))
         }
         Text(text,style=Paper.caption.copy(fontSize=11.sp,lineHeight=13.sp,
@@ -542,4 +536,3 @@ import kotlin.math.*
         Text(if(showAngle)"${value.roundToInt()}°" else "参考角度",style=Paper.number.copy(fontSize=11.sp),color=Paper.action)
     }
 }
-

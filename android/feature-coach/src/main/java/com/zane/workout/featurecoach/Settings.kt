@@ -40,9 +40,10 @@ import kotlinx.coroutines.*
             Spacer(Modifier.width(5.dp))
             Text("返回",style=Paper.label.copy(fontSize=13.sp),color=Paper.ink)
         }
-        Column(Modifier.weight(1f)){
+        Column(Modifier.weight(1f).padding(bottom=3.dp)){
             Text(title,style=Paper.title,maxLines=1)
-            if(subtitle.isNotEmpty())Text(subtitle,style=Paper.caption,color=Paper.muted,maxLines=1)
+            if(subtitle.isNotEmpty())Text(subtitle,style=Paper.caption,color=Paper.muted,maxLines=1,
+                modifier=Modifier.padding(top=1.dp))
         }
     }
     Rule(true)
@@ -65,7 +66,7 @@ import kotlinx.coroutines.*
                 Text("DeepSeek API Key",style=Paper.title)
                 Field(c.key,"sk-...",secret=!showKey){c=c.copy(key=it);status="";statusWarn=false}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text("仅存本机",style=Paper.caption,color=Paper.muted,modifier=Modifier.weight(1f))
+                    Text("仅本次会话",style=Paper.caption,color=Paper.muted,modifier=Modifier.weight(1f))
                     QuietAction("粘贴",color=Paper.ink,align=Alignment.CenterEnd){
                         clipboard.getText()?.text?.trim()?.takeIf{it.isNotEmpty()}?.let{
                             c=c.copy(key=it);status="";statusWarn=false
@@ -86,6 +87,7 @@ import kotlinx.coroutines.*
                 }
             }
 
+            Text("后端已配置密钥时请留空。手填密钥会发送给所选后端，仅支持 HTTPS 或本机回环地址。",style=Paper.caption,color=Paper.muted)
             PrimaryAction(if(busy)"检测中…" else "保存并测试连接",Modifier.fillMaxWidth(),enabled=!busy){
                 if(!busy){
                     val settings=Config(
@@ -120,7 +122,8 @@ import kotlinx.coroutines.*
                                     }
                                 } else {
                                     statusWarn=false
-                                    "已连接 · $books 本 · $chunks 段 · 未填 Key（当前为本地教材检索）"
+                                    if(r.optBoolean("model_configured")) "已连接 · $books 本 · $chunks 段 · 后端已配置模型"
+                                    else "已连接 · $books 本 · $chunks 段 · 教材检索"
                                 }
                             } catch(_:SecurityException){
                                 statusWarn=true
@@ -155,7 +158,7 @@ import kotlinx.coroutines.*
                     }
                     Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
                         Text("模型名称",style=Paper.caption,color=Paper.muted)
-                        Field(c.model,"deepseek-chat"){c=c.copy(model=it);status="";statusWarn=false}
+                        Field(c.model,"deepseek-flash"){c=c.copy(model=it);status="";statusWarn=false}
                     }
                     Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
                         Text("服务令牌",style=Paper.caption,color=Paper.muted)

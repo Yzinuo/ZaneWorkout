@@ -65,7 +65,12 @@ class MainActivity:ComponentActivity() {
                     if(t!=null){
                         LaunchedEffect(t){ Paper.useDark(t.book.theme=="nocturne") }
                         DisposableEffect(t){
-                            val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_RESUME)t.refreshDate()}
+                            val observer=LifecycleEventObserver{_,event->
+                                if(event==Lifecycle.Event.ON_RESUME){
+                                    val now=java.time.LocalDate.now().toString()
+                                    if(t.diary.value.date==now || java.time.LocalTime.now().hour !in 0..4) t.refreshDate(now)
+                                }
+                            }
                             lifecycle.addObserver(observer)
                             onDispose{lifecycle.removeObserver(observer)}
                         }
@@ -86,15 +91,17 @@ class MainActivity:ComponentActivity() {
                             when{
                                 currentRoute.isEmpty() -> saved.SaveableStateProvider("home"){ Home(t) }
                                 currentRoute=="settings" -> CoachSettings(pop)
-                                currentRoute=="ask" -> BookAsk(back=pop)
-                                currentRoute.startsWith("ask:") -> BookAsk(exerciseName=currentRoute.removePrefix("ask:"),back=pop)
-                                else -> Coach(t,t.exercises.getValue(currentRoute),pop)
+                                currentRoute=="ask" -> BookAsk(localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
+                                currentRoute.startsWith("ask:") -> BookAsk(exerciseName=currentRoute.removePrefix("ask:"),localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
+                                else -> Coach(t,t.exercises.getValue(currentRoute.substringBefore(':')),pop,
+                                    Observation.entries.find{it.name==currentRoute.substringAfter(':',"")},
+                                    currentRoute.substringAfter(":step:","").toIntOrNull())
                             }
                         }
                     }else if(data?.isFailure==true){
                         android.util.Log.e("Training","Open failed",data?.exceptionOrNull())
                         Stamp("未能打开训练记录 · 重试",true){retry++}
-                    }else Text("Vesalius",style=Paper.title.copy(fontFamily=Paper.latin))
+                    }else Text("Zane",style=Paper.title.copy(fontFamily=Paper.latin))
                 }
             }
         }
@@ -118,9 +125,17 @@ class MainActivity:ComponentActivity() {
     val holder=rememberSaveableStateHolder()
     val e=t.exercises[detail]
     var added by rememberSaveable{mutableStateOf("")}
+    var lastWallDate by rememberSaveable{mutableStateOf(java.time.LocalDate.now().toString())}
     LaunchedEffect(t){
         withContext(AndroidUiDispatcher.Main){
-            while(isActive){t.refreshDate();delay(30000)}
+            while(isActive){
+                val now=java.time.LocalDate.now().toString()
+                if(now!=lastWallDate){
+                    lastWallDate=now
+                    t.refreshDate(now)
+                }
+                delay(30000)
+            }
         }
     }
     LaunchedEffect(added){if(added.isNotBlank()){delay(2600);added=""}}
@@ -174,7 +189,8 @@ class MainActivity:ComponentActivity() {
                     switch={sex=if(sex=="Male")"Female" else "Male";t.book.sex=sex},
                     back={detail=""},
                     noted=t::note,
-                    savedNote=diary.notes[e.fig] ?: t.book.note(e.fig)
+                    savedNote=diary.notes[e.fig] ?: t.book.note(e.fig),
+                    stats=diary.exerciseStats(e.fig)
                 )
             }
         }
@@ -213,7 +229,8 @@ class MainActivity:ComponentActivity() {
                             added=ex.zh+" 已加入今日 · 查看 ›"
                         },
                         noted=t::note,
-                        fullscreen={atlasFull=it}
+                        fullscreen={atlasFull=it},
+                        statsOf={fig->diary.exerciseStats(fig)}
                     )
                     2->Profile(
                         t=t,

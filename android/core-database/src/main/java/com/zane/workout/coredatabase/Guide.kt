@@ -5,19 +5,20 @@ import android.content.Context
 data class Cue(val label:String, val change:String, val check:String, val aliases:List<String> = emptyList(),
                val compare:Boolean=false)
 
-// Only the published error has a mapped compensation. A feeling alone cannot identify the cause.
+// Keep existing search aliases and append the individual teaching cases.
 val Exercise.guides:List<Cue> get(){
     fun cue(label:String,compare:Boolean=false,aliases:List<String> = emptyList(),reverse:Boolean=false)=
         Cue(label,verified[if(reverse)2 else 0],verified[if(compare)1 else if(reverse)0 else 2],aliases,compare)
-    return when(zh){
+    val defaults=when(zh){
         "高位下拉" -> listOf(cue("背没感觉",aliases=listOf("背无感","背没感","目标肌没感觉")),
             cue("手臂先累",aliases=listOf("手臂先力竭","二头先累"),reverse=true),cue("耸肩",true))
         "杠铃卧推" -> listOf(cue("胸没感觉",aliases=listOf("胸无感","目标肌没感觉")),
             cue("推不稳",reverse=true),cue("耸肩",true))
         "罗马尼亚硬拉" -> listOf(cue("腿后没感觉",aliases=listOf("腿后侧没感觉","目标肌没感觉")),
             cue("杠离腿远",reverse=true),cue("顶端后仰",true),cue("腰先累",aliases=listOf("下背先累")))
-        else -> listOf(cue("常见错误",true))
+        else -> listOf(cue(lesson.faults.first().label,true,aliases=listOf("常见错误")))
     }
+    return defaults+lesson.faults.filter { f->defaults.none { it.label==f.label } }.map { cue(it.label) }
 }
 val Exercise.reminder:String get()=verified.first()
 private val synonyms=mapOf(

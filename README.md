@@ -1,6 +1,12 @@
 # ZaneWorkOut · 3D 解剖智能健身助手（Android）
 
-**当前版本 0.6**　[3D 动画与重建说明](tools/MOTIONS.md) · [教材纠偏服务](backend/README.md) · [本机安装包](tools/output/ZaneWorkOut-0.6-debug.apk) · [40 个动作起点与顶峰对照](tools/output/ZaneWorkOut-0.6-review.html) · [模拟器动作实录](tools/output/ZaneWorkOut-0.6-demo.mp4)
+**当前版本 0.11**　[本机安装包](tools/output/ZaneWorkOut-0.11-debug.apk) · [Android 使用和构建说明](android/README.md) · [3D 动画与重建说明](tools/MOTIONS.md) · [教材纠偏服务](backend/README.md)
+
+40 个动作共 173 步，默认只看操作、自检和安全提示。「易错点」「动作原理」「教材依据」可单独展开。95 条常见错误分别说明原因、怎么改和如何复查，可带入纠偏或保存为个人口令。
+
+在「动作要点」对照 3D 起点与发力位，再把自查结果带入纠偏。「今日训练」支持调整动作、顺序、组数和次数，可单独修改今天或保存到个人课表。点每个动作旁的「热身图解」查看轻量预演步骤和肌肉高亮图。
+
+0.6 演示资料　[40 个动作起点与顶峰对照](tools/output/ZaneWorkOut-0.6-review.html) · [模拟器动作实录](tools/output/ZaneWorkOut-0.6-demo.mp4)
 
 在「动作解剖库 → 3D 动画」可查看全部 40 个动作的男女双模型演示。支持暂停、拖动、倍速、转面和回到静态解剖位。
 

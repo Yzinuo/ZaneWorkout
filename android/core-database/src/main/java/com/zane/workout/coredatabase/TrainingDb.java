@@ -6,12 +6,18 @@ import java.util.List;
 import static com.zane.workout.coredatabase.TrainingDb.*;
 
 @Database(entities={WorkoutTemplate.class, WorkoutTemplateDay.class, ExerciseRecord.class, StretchRecord.class,
-        WorkoutSession.class, WorkoutExerciseItem.class, WorkoutSetLog.class, ExercisePersonalNote.class},version=2)
+        WorkoutSession.class, WorkoutExerciseItem.class, WorkoutSetLog.class, ExercisePersonalNote.class},version=3)
 public abstract class TrainingDb extends RoomDatabase {
     public static final androidx.room.migration.Migration MIGRATION_1_2 =
             new androidx.room.migration.Migration(1, 2) {
                 @Override public void migrate(@NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
                     db.execSQL("ALTER TABLE WorkoutSession ADD COLUMN doneStretches TEXT NOT NULL DEFAULT ''");
+                }
+            };
+    public static final androidx.room.migration.Migration MIGRATION_2_3 =
+            new androidx.room.migration.Migration(2, 3) {
+                @Override public void migrate(@NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
+                    db.execSQL("ALTER TABLE WorkoutSetLog ADD COLUMN warmup INTEGER NOT NULL DEFAULT 0");
                 }
             };
     @Entity public static class WorkoutTemplate {
@@ -53,6 +59,7 @@ public abstract class TrainingDb extends RoomDatabase {
         public int position;
         public String weight, reps;
         public boolean done;
+        public boolean warmup;
     }
     @Entity public static class ExercisePersonalNote {
         @PrimaryKey @NonNull public String fig="";
@@ -61,12 +68,15 @@ public abstract class TrainingDb extends RoomDatabase {
     @Dao public interface Store {
         @Insert(onConflict=OnConflictStrategy.REPLACE) void template(WorkoutTemplate t);
         @Insert(onConflict=OnConflictStrategy.REPLACE) void day(WorkoutTemplateDay d);
+        @Query("DELETE FROM WorkoutTemplateDay WHERE code = :code AND ordinal = :ordinal")
+        void deleteDay(String code, int ordinal);
         @androidx.room.Upsert void exercise(ExerciseRecord e);
         @Insert(onConflict=OnConflictStrategy.REPLACE) void stretch(StretchRecord s);
         @Insert(onConflict=OnConflictStrategy.REPLACE) void note(ExercisePersonalNote n);
         @Insert(onConflict=OnConflictStrategy.REPLACE) void session(WorkoutSession s);
         @Insert void item(WorkoutExerciseItem i);
         @Insert void sets(List<WorkoutSetLog> sets);
+        @Query("DELETE FROM WorkoutSession WHERE date = :date") void deleteSession(String date);
         @Query("SELECT * FROM WorkoutSession ORDER BY date DESC") List<WorkoutSession> sessions();
         @Query("SELECT * FROM WorkoutExerciseItem ORDER BY position") List<WorkoutExerciseItem> items();
         @Query("SELECT * FROM WorkoutSetLog ORDER BY position") List<WorkoutSetLog> logs();

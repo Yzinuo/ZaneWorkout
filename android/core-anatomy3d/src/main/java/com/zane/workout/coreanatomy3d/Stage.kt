@@ -139,7 +139,9 @@ import kotlinx.coroutines.*
             }
         }
         LaunchedEffect(flip){ if(flip>0)stage?.flip() }
-        LaunchedEffect(error,reset,mode,current){
+        val binding=exercise.roles.getValue(sex)
+        LaunchedEffect(error,reset,mode,current,binding){
+            current?.bind(binding)
             stage?.mode(mode)
             stage?.choose(selected,error,peel,true,autoReveal)
         }

@@ -57,14 +57,17 @@ import kotlin.math.abs
     var modal by rememberSaveable(d.date){mutableStateOf("")}
     var target by rememberSaveable(d.date){mutableStateOf("")}
     var selected by rememberSaveable(d.date){mutableStateOf("")}
+    var draft by rememberSaveable(d.date){mutableStateOf<Session?>(null)}
+    var editToday by rememberSaveable(d.date){mutableStateOf(false)}
     var showSource by remember(selected){mutableStateOf(false)}
     var ask by remember {mutableStateOf<String?>(null)}
     var commit by remember {mutableStateOf<()->Unit>({})}
     var jump by remember {mutableIntStateOf(-1)}
     var lastCheckedLiftId by rememberSaveable(d.date){mutableStateOf("")}
     val doneStretches=day.doneStretches
-    val plan=t.plans.find{it.code==day.template}
-    val totalSets=day.lifts.sumOf{it.sets.size}
+    val plans=t.plans
+    val plan=plans.find{it.code==day.template}
+    val totalSets=day.lifts.sumOf{it.workingTotal}
     val allWorkoutDone=day.lifts.isNotEmpty() && totalSets>0 && day.count==totalSets
 
     val regionGroups=remember(day.lifts,t.exercises){
@@ -72,12 +75,12 @@ import kotlin.math.abs
     }
     val plannedRegions=regionGroups.keys
     val doneRegions=remember(regionGroups){
-        regionGroups.filterValues{listL->listL.isNotEmpty() && listL.all{it.sets.isNotEmpty() && it.completed==it.sets.size}}.keys
+        regionGroups.filterValues{listL->listL.isNotEmpty() && listL.all{it.allDone}}.keys
     }
     val activeRegions=remember(regionGroups,doneRegions){
         regionGroups.filter{(r,listL)->r !in doneRegions && listL.any{it.completed>0}}.keys
     }
-    val spotlightLiftId=day.lifts.firstOrNull{it.sets.isNotEmpty() && it.completed<it.sets.size}?.id
+    val spotlightLiftId=day.lifts.firstOrNull{it.workingTotal>0 && !it.allDone}?.id
 
     val animatedGrams by animateFloatAsState(
         targetValue=day.volume.toFloat(),
@@ -92,7 +95,13 @@ import kotlin.math.abs
         label="today_progress"
     )
 
-    fun close(){modal="";target="";selected=""}
+    fun close(){modal="";target="";selected="";draft=null}
+    fun editPlan(session:Session,today:Boolean){
+        focus.clearFocus()
+        draft=session
+        editToday=today
+        modal="editor"
+    }
     fun check(message:String,action:()->Unit){ask=message;commit=action}
     fun save(next:Session){focus.clearFocus();t.edit(next);close()}
     fun apply(next:Session){
@@ -112,7 +121,7 @@ import kotlin.math.abs
             save(day.copy(lifts=day.lifts+Lift(e.fig)))
             jump=day.lifts.size+1
         }else{
-            val action={save(day.change(old.copy(fig=e.fig,sets=List(old.sets.size){SetLine()})))}
+            val action={save(day.change(old.replaceWith(e.fig)))}
             if(old.written)check("替换这个动作会清除它的组记录。要继续吗？",action) else action()
         }
     }
@@ -128,7 +137,15 @@ import kotlin.math.abs
     LaunchedEffect(jump){if(jump>=0){list.scrollToItem(jump);jump=-1}}
     val matches=remember(day.lifts.map{it.fig to it.completed},t.book.sex){t.recommend(day,t.book.sex)}
     val preferredCode=t.book.activePlan.ifBlank{d.history.firstOrNull{it.template.isNotBlank()}?.template.orEmpty()}
-    val preferredPlan=t.plans.find{it.code==preferredCode}
+    val preferredPlan=plans.find{it.code==preferredCode}
+    val yest=remember(d.date,d.days){
+        val hour=java.time.LocalTime.now().hour
+        val prevDate=runCatching{LocalDate.parse(d.date).minusDays(1).toString()}.getOrNull()
+        if(hour in 0..4 && prevDate!=null){
+            val sess=d.days[prevDate]
+            if(sess!=null && sess.lifts.isNotEmpty() && sess.count<sess.lifts.sumOf{it.workingTotal}) sess else null
+        } else null
+    }
 
     LazyColumn(state=list,modifier=Modifier.fillMaxSize().padding(horizontal=Paper.gutter),contentPadding=PaddingValues(bottom=44.dp)){
         item(key="heading"){
@@ -148,10 +165,14 @@ import kotlin.math.abs
             } else {
                 Row(Modifier.fillMaxWidth().padding(top=2.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(if(plan!=null)"D${day.ordinal+1}  ${day.title}" else "自由训练",
-                        style=Paper.display.copy(fontSize=24.sp,lineHeight=30.sp),modifier=Modifier.weight(1f),
-                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                        style=Paper.display.copy(fontSize=if(day.title.length>9)19.sp else 23.sp,lineHeight=26.sp),
+                        modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
                     Spacer(Modifier.width(10.dp))
-                    OutlineAction("换课表"){modal="plans"}
+                    QuietAction("换课表",modifier=Modifier.widthIn(min=48.dp)){modal="plans"}
+                    Spacer(Modifier.width(8.dp))
+                    OutlineAction("调整计划"){
+                        editPlan(if(plan==null || day.ordinal !in plan.days.indices)day.copy(template="") else day,true)
+                    }
                 }
                 Row(Modifier.fillMaxWidth().padding(bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
@@ -231,6 +252,22 @@ import kotlin.math.abs
             }
         }
         if(day.lifts.isEmpty()){
+            if(yest!=null){
+                item(key="midnight_guard"){
+                    val yTotal=yest.lifts.sumOf{it.workingTotal}
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth().clip(Paper.corner).background(Paper.tint)
+                        .border(1.dp,Paper.positive.copy(alpha=.45f),Paper.corner)
+                        .clickable{t.refreshDate(yest.date)}
+                        .padding(horizontal=14.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f)){
+                            Text("昨晚未完训练 · ${yest.title}",style=Paper.label.copy(fontWeight=FontWeight.SemiBold),color=Paper.ink)
+                            Text("${yest.count} / $yTotal 组",style=Paper.micro,color=Paper.positive,modifier=Modifier.padding(top=2.dp))
+                        }
+                        Text("继续昨晚 ›",style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),color=Paper.positive)
+                    }
+                }
+            }
             if(preferredPlan!=null){
                 item(key="recommended_plan"){
                     val nextIdx=d.next(preferredPlan)
@@ -250,8 +287,11 @@ import kotlin.math.abs
                         Text(nextDay.items.joinToString(" / "){t.exercises.getValue(it.fig).zh},
                             style=Paper.caption.copy(fontSize=13.sp,lineHeight=19.sp),color=Paper.muted,
                             maxLines=2,overflow=TextOverflow.Ellipsis)
-                        PrimaryAction("开始今日 · ${nextDay.items.size} 项",Modifier.fillMaxWidth()){
-                            apply(preferredPlan.applyTo(d.date,nextIdx))
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            PrimaryAction("开始今日 · ${nextDay.items.size} 项",Modifier.weight(1f)){
+                                apply(preferredPlan.applyTo(d.date,nextIdx))
+                            }
+                            OutlineAction("调整课表"){selected=preferredPlan.code;modal="plans"}
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top=20.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -260,7 +300,7 @@ import kotlin.math.abs
                     Rule()
                 }
             }
-            val otherPlans=if(preferredPlan!=null)t.plans.filterNot{it.code==preferredPlan.code} else t.plans
+            val otherPlans=if(preferredPlan!=null)plans.filterNot{it.code==preferredPlan.code} else plans
             items(otherPlans,key={it.code}){p->PlanRow(p,d){selected=p.code;modal="plans"}}
         }
         itemsIndexed(day.lifts,key={_,it->it.id}){idx,lift->
@@ -272,12 +312,13 @@ import kotlin.math.abs
                 note=d.notes[e.fig],
                 previous=reference,
                 isSpotlightLift=lift.id==spotlightLiftId,
-                collapseSignal=lastCheckedLiftId.isNotEmpty() && lastCheckedLiftId!=lift.id && lift.sets.isNotEmpty() && lift.completed==lift.sets.size,
+                collapseSignal=lastCheckedLiftId.isNotEmpty() && lastCheckedLiftId!=lift.id && lift.allDone,
                 change={transform->
                     val latest=t.diary.value.days[day.date]?:day
                     latest.lifts.find{it.id==lift.id}?.let { t.edit(latest.change(transform(it))) }
                 },
                 view={focus.clearFocus();open(e.fig,it)},
+                warmup={focus.clearFocus();target=lift.id;modal="warmup"},
                 replace={target=lift.id;modal="pick"},
                 delete={check("移除「${e.zh}」及其组记录？"){
                     val latest=t.diary.value.days[day.date]?:day
@@ -299,7 +340,7 @@ import kotlin.math.abs
                 onSetChecked={
                     lastCheckedLiftId=lift.id
                     val latest=t.diary.value.days[day.date]?:day
-                    val latTotal=latest.lifts.sumOf{it.sets.size}
+                    val latTotal=latest.lifts.sumOf{it.workingTotal}
                     if(latTotal>0 && latest.count==latTotal)onRestClear() else onRestStart()
                 }
             )
@@ -349,15 +390,59 @@ import kotlin.math.abs
         }
     }
     when(modal){
+        "warmup"->day.lifts.find{it.id==target}?.let{lift->
+            Sheet(::close){
+                WarmupGuide(t.exercises.getValue(lift.fig),t.book.sex,view={
+                    close();open(lift.fig,false)
+                },add={
+                    val latest=t.diary.value.today
+                    latest.lifts.find{it.id==lift.id}?.let{save(latest.change(it.insertWarmup()))}
+                })
+            }
+        }
+        "editor"->draft?.let{current->
+            val index=current.ordinal
+            val original=t.originalPlans.find{it.code==current.template && index in it.days.indices}
+            fun cancel(){if(editToday)close() else {draft=null;modal="plans"}}
+            Sheet(::cancel){
+                PlanEditor(current,t.exercises,editToday,
+                    !editToday && (current.template to index) in d.customDays,
+                    change={draft=it},pick={target=it;modal="draftPick"},reset={
+                        check("恢复 D${index+1} 的原始安排？今天和历史记录不变。"){
+                            t.resetPlanDay(current.template,index);cancel()
+                        }
+                    },commit={keep->
+                        val lost=day.lifts.filter { old-> old.written && current.lifts.none{
+                            it.id==old.id && it.fig==old.fig && it.sets.containsAll(old.sets.filter{line->line.done || line.kg.isNotBlank() || line.reps.isNotBlank()})
+                        }}
+                        val action={
+                            if(keep && original!=null)t.savePlanDay(current)
+                            if(editToday)save(current) else cancel()
+                        }
+                        if(editToday && lost.isNotEmpty())
+                            check("保存后将清除${lost.joinToString("、"){t.exercises.getValue(it.fig).zh}}的已填记录。确认保存？",action)
+                        else action()
+                    },close=::cancel)
+            }
+        }
+        "draftPick"->draft?.let{current->
+            Sheet({modal="editor"}){
+                val old=current.lifts.find{it.id==target}
+                Picker(t,old?.fig,current.lifts.map{it.fig}.toSet(),activeLabel="已在计划"){e->
+                    draft=if(old==null)current.copy(lifts=current.lifts+Lift(e.fig)) else current.change(old.replaceWith(e.fig))
+                    modal="editor"
+                }
+            }
+        }
         "plans"->Sheet(::close){
-            val p=t.plans.find{it.code==selected}
+            val p=plans.find{it.code==selected}
             if(p==null){
                 Row(Modifier.fillMaxWidth().padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
                     Text("周期课表",style=Paper.title,modifier=Modifier.weight(1f))
                     QuietAction("空白日",align=Alignment.CenterEnd){apply(Session(d.date))}
                 }
                 Rule()
-                LazyColumn { items(t.plans){x->PlanRow(x,d){selected=x.code}} }
+                LazyColumn { items(plans){x->PlanRow(x,d){selected=x.code}} }
             }else{
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(p.name,style=Paper.title,modifier=Modifier.weight(1f))
@@ -384,8 +469,10 @@ import kotlin.math.abs
                                     Text("D${i+1}",style=Paper.micro,color=if(rec)Paper.positive else Paper.muted)
                                 }
                                 Text(x.title,style=Paper.label,modifier=Modifier.weight(1f))
-                                Text("${x.items.size} 项 · ${x.items.sumOf{it.sets}} 组 ›",
+                                Text(if((p.code to i) in d.customDays)"已调整" else "${x.items.size} 项",
                                     style=Paper.micro,color=if(rec)Paper.positive else Paper.muted)
+                                Spacer(Modifier.width(8.dp))
+                                OutlineAction("编辑"){editPlan(p.applyTo(d.date,i),false)}
                             }
                             Text(x.items.joinToString(" / "){t.exercises.getValue(it.fig).zh.toCharArray().joinToString("\u2060")},
                                 style=Paper.caption.copy(fontSize=12.5.sp,lineHeight=18.sp),color=Paper.muted,
@@ -400,7 +487,7 @@ import kotlin.math.abs
             }
         }
         "pick"->Sheet(::close){
-            Picker(t,day.lifts.find{it.id==target}?.fig,day.lifts.map{it.fig}.toSet(),::pick)
+            Picker(t,day.lifts.find{it.id==target}?.fig,day.lifts.map{it.fig}.toSet(),pick=::pick)
         }
         "stretch"->Sheet(::close){
             val cur=t.stretches.first{it.id==selected}
@@ -453,7 +540,7 @@ import kotlin.math.abs
     Rule()
 }
 
-@Composable private fun Picker(t:Training,fig:String?,activeFigs:Set<String>,pick:(Exercise)->Unit){
+@Composable private fun Picker(t:Training,fig:String?,activeFigs:Set<String>,activeLabel:String="已在今日",pick:(Exercise)->Unit){
     var q by rememberSaveable{mutableStateOf("")}
     val index=remember{AtlasIndex(t.catalog)}
     val recommended=remember(fig){fig?.let(t::substitutes).orEmpty()}
@@ -494,7 +581,7 @@ import kotlin.math.abs
                         Text(e.region+" · "+e.equipment,style=Paper.caption,color=Paper.muted)
                     }
                     if(alreadyIn){
-                        Text("已在今日",style=Paper.caption.copy(fontSize=11.sp),color=Paper.positive,
+                        Text(activeLabel,style=Paper.caption.copy(fontSize=11.sp),color=Paper.positive,
                             modifier=Modifier.background(Paper.tint,Paper.corner).padding(horizontal=7.dp,vertical=3.dp))
                     }
                 }

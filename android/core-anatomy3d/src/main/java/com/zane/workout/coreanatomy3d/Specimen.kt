@@ -44,7 +44,7 @@ private val surfaceMuscles=Regex("胸大肌|斜方肌|背阔肌|三角肌|臀大
 
 internal class Specimen(
     texture:TextureView, private val provider:AnatomyAssetProvider, private val fig:String,
-    private val nodes:Map<Int,Node>, private val binding:Binding, private val onPick:(Int)->Unit, private val onAnchor:(Offset?)->Unit,
+    private val nodes:Map<Int,Node>, private var binding:Binding, private val onPick:(Int)->Unit, private val onAnchor:(Offset?)->Unit,
     private val motion:Motion?, private val onPresented:()->Unit
 ):UiHelper.RendererCallback {
     companion object { init { Filament.init(); Gltfio.init() } }
@@ -222,6 +222,7 @@ internal class Specimen(
         val fit=max(1.0,height.toDouble()/max(1,width)*1.14)
         return Pose(m.x,m.y,m.z,m.size*fit/(2*tan(PI/10)),Math.toRadians(m.yaw),Math.toRadians(m.pitch))
     }
+    fun bind(value:Binding){binding=value}
     fun mode(enabled:Boolean){
         if(moving==enabled)return
         generation++

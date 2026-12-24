@@ -41,7 +41,7 @@ import com.zane.workout.coredesignsystem.*
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun IssueOptions(guides:List<Cue>,activeIndex:Int?,choose:(Int)->Unit,safety:()->Unit){
+@Composable internal fun IssueOptions(guides:List<Fault>,activeIndex:Int?,choose:(Int)->Unit,safety:()->Unit){
     FlowRow(Modifier.fillMaxWidth().padding(vertical=4.dp),
         horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
         guides.forEachIndexed { i,guide->

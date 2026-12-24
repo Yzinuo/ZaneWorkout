@@ -43,6 +43,8 @@ import java.time.YearMonth
     var showSettings by rememberSaveable{mutableStateOf(false)}
     var regionFilter by rememberSaveable{mutableStateOf<String?>(null)}
     var showAllHistory by rememberSaveable{mutableStateOf(false)}
+    var sectionMode by rememberSaveable{mutableIntStateOf(0)} // 0=训练记录 1=动作趋势
+    var trendFig by rememberSaveable{mutableStateOf("")}
     var sex by remember{mutableStateOf(t.book.sex)}
     var theme by remember{mutableStateOf(t.book.theme)}
     val monthly=d.history.filter{it.date.startsWith(month)&&it.count>0}
@@ -217,8 +219,9 @@ import java.time.YearMonth
                     Text(" 天",style=Paper.caption.copy(fontSize=13.sp),color=Paper.muted,modifier=Modifier.alignByBaseline())
                 }
                 Row(Modifier.alignByBaseline()){
-                    Text(kgText(monthly.sumOf{it.volume}),style=Paper.heroStat.copy(fontSize=28.sp,lineHeight=32.sp),
-                        color=Paper.positive,modifier=Modifier.alignByBaseline())
+                    val mVol=monthly.sumOf{it.volume}
+                    Text(kgText(mVol),style=Paper.heroStat.copy(fontSize=28.sp,lineHeight=32.sp),
+                        color=if(mVol>0L)Paper.positive else Paper.ink,modifier=Modifier.alignByBaseline())
                     Text(" kg",style=Paper.micro,color=Paper.muted,modifier=Modifier.alignByBaseline())
                 }
             }
@@ -251,8 +254,9 @@ import java.time.YearMonth
                                             .alpha(if(regionFilter!=null && !matchesFilter)0.24f else 1f)
                                             .clickable{date=iso}
                                             .semantics{contentDescription=iso;selected=active},contentAlignment=Alignment.Center){
-                                            Box(Modifier.widthIn(min=36.dp).fillMaxWidth(.88f).height(42.dp)
-                                                .background(if(active)Paper.action else if(hasDone)Paper.tint.copy(alpha=0.65f) else Color.Transparent,Paper.corner),
+                                            Box(Modifier.widthIn(min=36.dp).fillMaxWidth(.88f).height(44.dp)
+                                                .background(if(active)Paper.action else if(hasDone)Paper.tint.copy(alpha=0.65f) else Color.Transparent,Paper.corner)
+                                                .padding(vertical=3.dp),
                                                 contentAlignment=Alignment.Center){
                                                 Column(horizontalAlignment=Alignment.CenterHorizontally){
                                                     Text(n.toString(),style=Paper.number.copy(fontSize=13.sp,lineHeight=15.sp),
@@ -311,12 +315,124 @@ import java.time.YearMonth
                 }
             }
             Spacer(Modifier.height(10.dp));Rule(true)
-            // Scope toggle placed ABOVE everything it controls (both region bars & history list)
-            Row(Modifier.fillMaxWidth().padding(top=6.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("训练记录",style=Paper.title,modifier=Modifier.weight(1f))
-                Stamp("本月",selected=!showAllHistory){showAllHistory=false;regionFilter=null}
-                Stamp("全部",selected=showAllHistory){showAllHistory=true}
+            // 7-day rolling muscle load & recovery map (zero prose!)
+            val load7=remember(d.history,d.date,t.exercises){d.rolling7DayLoad(t.exercises)}
+            val loadDone=remember(load7){load7.filter{it.workingSets7d>=10}.map{it.region}.toSet()}
+            val loadActive=remember(load7){load7.filter{it.workingSets7d in 1..9}.map{it.region}.toSet()}
+            if(load7.isNotEmpty()){
+                Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+                    VesaliusBodyMap(
+                        planned=emptySet(),
+                        active=loadActive,
+                        done=loadDone,
+                        modifier=Modifier.height(86.dp)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                        load7.chunked(2).forEach{pair->
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(18.dp)){
+                                pair.forEach{item->
+                                    val agoLabel=when(item.daysSinceLast){
+                                        null->"未练"
+                                        0->"今天"
+                                        1->"昨天"
+                                        else->"${item.daysSinceLast}天前"
+                                    }
+                                    val col=when{
+                                        item.workingSets7d>=10 -> Paper.positive
+                                        item.workingSets7d>0 -> Paper.prime
+                                        else -> Paper.muted.copy(alpha=0.6f)
+                                    }
+                                    Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically){
+                                        Box(Modifier.size(5.dp).background(col))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(item.region,style=Paper.caption.copy(fontSize=11.5.sp),color=Paper.ink)
+                                        Spacer(Modifier.weight(1f))
+                                        Text("${item.workingSets7d}组·$agoLabel",
+                                            style=Paper.micro.copy(fontSize=9.5.sp,letterSpacing=0.01.em),
+                                            color=if(item.workingSets7d>0)Paper.ink else Paper.muted,
+                                            maxLines=1)
+                                    }
+                                }
+                                if(pair.size==1){
+                                    Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd){
+                                        Text("近 7 日累计",style=Paper.micro.copy(fontSize=10.sp),color=Paper.muted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rule(true)
             }
+            // 2-mode bottom ledger switch: 训练记录 | 动作趋势
+            Row(Modifier.fillMaxWidth().padding(top=6.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                    listOf("训练记录","动作趋势").forEachIndexed{idx,title->
+                        val active=sectionMode==idx
+                        Text(title,
+                            style=Paper.title.copy(fontSize=19.sp,fontWeight=if(active)FontWeight.Bold else FontWeight.Medium),
+                            color=if(active)Paper.ink else Paper.tick,
+                            modifier=Modifier.clickable{sectionMode=idx}.padding(vertical=6.dp))
+                    }
+                }
+                if(sectionMode==0){
+                    Row(Modifier.clip(Paper.corner).border(1.dp,Paper.strong,Paper.corner)){
+                        listOf(false to "本月", true to "全部").forEachIndexed{i,(isAll,label)->
+                            if(i==1)Box(Modifier.width(1.dp).height(32.dp).background(Paper.strong))
+                            val sel=showAllHistory==isAll
+                            Box(Modifier.height(32.dp).background(if(sel)Paper.action else Paper.elevated)
+                                .clickable{
+                                    showAllHistory=isAll
+                                    if(!isAll)regionFilter=null
+                                }.padding(horizontal=11.dp),contentAlignment=Alignment.Center){
+                                Text(label,style=Paper.caption.copy(fontSize=12.sp,fontWeight=if(sel)FontWeight.SemiBold else FontWeight.Normal),
+                                    color=if(sel)Paper.onAction else Paper.muted)
+                            }
+                        }
+                    }
+                }
+            }
+            if(sectionMode==1){
+                val loggedFigs=remember(d.history){
+                    d.history.flatMap{it.lifts}.filter{it.completed>0}
+                        .groupBy{it.fig}.entries.sortedByDescending{it.value.size}.map{it.key}
+                }
+                if(loggedFigs.isEmpty()){
+                    Column(Modifier.fillMaxWidth().padding(vertical=18.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Text("完成一次训练后即可查看重量与估算 1RM 趋势",style=Paper.caption.copy(fontSize=13.sp),color=Paper.muted)
+                        QuietAction("前往今日训练 ›",color=Paper.positive,onClick=onGoToday)
+                    }
+                } else {
+                    val chosenFig=if(trendFig in loggedFigs)trendFig else loggedFigs.first()
+                    val stats=remember(d.history,chosenFig){d.exerciseStats(chosenFig)}
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=6.dp),
+                        horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        loggedFigs.forEach{fig->
+                            val ex=t.exercises[fig] ?: return@forEach
+                            Chip(ex.zh,fig==chosenFig){trendFig=fig}
+                        }
+                    }
+                    if(stats!=null){
+                        val best1Rm=if(stats.best1RmKg>0.0) String.format(java.util.Locale.US,"%.1f",stats.best1RmKg) else ""
+                        Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text(
+                                buildString {
+                                    append("最近 ${stats.lastBestLabel}")
+                                    if(best1Rm.isNotEmpty()) append(" · 估 1RM $best1Rm kg")
+                                    append(" · ${stats.sessions} 次")
+                                },
+                                style=Paper.number.copy(fontSize=12.5.sp),
+                                color=Paper.ink,
+                                modifier=Modifier.weight(1f)
+                            )
+                            QuietAction("3D ›",color=Paper.positive,align=Alignment.CenterEnd){onOpenExercise(chosenFig)}
+                        }
+                        TrendChart(stats.points)
+                    }
+                }
+            } else {
             val scopeSessions=remember(d.history,month,showAllHistory){
                 if(showAllHistory)d.history.filter{it.lifts.isNotEmpty()}
                 else d.history.filter{it.date.startsWith(month) && it.lifts.isNotEmpty()}
@@ -421,7 +537,59 @@ import java.time.YearMonth
                     }
                 }
             }
+            }
             Spacer(Modifier.height(44.dp))
+        }
+    }
+}
+
+@Composable private fun TrendChart(points:List<ExercisePoint>){
+    if(points.isEmpty())return
+    val use1Rm=points.any{it.est1RmKg>0.0}
+    val values=points.map{if(use1Rm)it.est1RmKg else it.bestReps.toDouble()}
+    val rawMax=values.maxOrNull() ?: 1.0
+    val rawMin=values.minOrNull() ?: 0.0
+    val pad=(rawMax-rawMin).coerceAtLeast(if(use1Rm)5.0 else 2.0)*0.22
+    val vMax=rawMax+pad
+    val vMin=(rawMin-pad).coerceAtLeast(0.0)
+    val span=(vMax-vMin).coerceAtLeast(1.0)
+    val lineCol=Paper.positive
+    val gridCol=Paper.rule
+    val dotBg=Paper.canvas
+    Column(Modifier.fillMaxWidth().padding(top=4.dp,bottom=12.dp)){
+        Box(Modifier.fillMaxWidth().height(148.dp)){
+            Canvas(Modifier.fillMaxSize().padding(horizontal=10.dp,vertical=14.dp)){
+                for(f in listOf(0f,0.5f,1f)){
+                    val y=size.height*f
+                    drawLine(gridCol,Offset(0f,y),Offset(size.width,y),1.dp.toPx())
+                }
+                val coords=values.mapIndexed{i,v->
+                    val x=if(values.size==1) size.width*0.5f else size.width*i/(values.size-1)
+                    val y=size.height*(1f-((v-vMin)/span).toFloat().coerceIn(0f,1f))
+                    Offset(x,y)
+                }
+                if(coords.size>=2){
+                    val path=Path().apply{
+                        moveTo(coords.first().x,coords.first().y)
+                        coords.drop(1).forEach{lineTo(it.x,it.y)}
+                    }
+                    drawPath(path,lineCol,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+                }
+                coords.forEachIndexed{i,p->
+                    drawCircle(dotBg,5.dp.toPx(),p)
+                    drawCircle(lineCol,if(i==coords.lastIndex)4.5.dp.toPx() else 3.2.dp.toPx(),p,
+                        style=if(i==coords.lastIndex) androidx.compose.ui.graphics.drawscope.Fill else androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()))
+                }
+            }
+            val unit=if(use1Rm)"kg" else "次"
+            Text(String.format(java.util.Locale.US,"%.0f %s",vMax,unit),
+                style=Paper.micro.copy(fontSize=9.5.sp),color=Paper.tick,modifier=Modifier.align(Alignment.TopStart))
+            Text(String.format(java.util.Locale.US,"%.0f %s",vMin,unit),
+                style=Paper.micro.copy(fontSize=9.5.sp),color=Paper.tick,modifier=Modifier.align(Alignment.BottomStart))
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
+            Text(points.first().date.takeLast(5),style=Paper.micro.copy(fontSize=10.sp),color=Paper.tick)
+            if(points.size>1)Text(points.last().date.takeLast(5),style=Paper.micro.copy(fontSize=10.sp),color=Paper.muted)
         }
     }
 }

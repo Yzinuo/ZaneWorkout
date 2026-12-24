@@ -1,6 +1,32 @@
 # ZaneWorkOut · 动作解剖库
 
-0.3 进入今日训练。Android 8.0 及以上，arm64-v8a 或 x86_64，OpenGL ES 3.0。APK 无网络权限。「纠偏速查」打开动作库自带的常见错误对照。远程 AI 留在阶段三。
+0.11 · Android 8.0 及以上，arm64-v8a 或 x86_64，OpenGL ES 3.0。训练记录、动作教学、自查与热身图解可离线使用。远程纠偏使用「我的」中配置的服务。
+
+## 0.11 动作要点与常见错误
+
+40 个动作按练习顺序整理为 173 步，卧推 8 步。点标题扩大抽屉。「易错点」列出纠正口令，选中一项可查看动作原理、调整和复查，也可从「常见错误」直接打开。95 项偏差可带入纠偏，支持离线查阅。点「改为整组自查」可退出单项检查。
+
+对照肌按所选问题切换，用于说明可能的运动机制。仅凭局部酸胀无法确定代偿。对器械设置、力线和支撑等问题，只显示有依据的参与肌。教材页用于核实关节功能及训练原则，具体调整属于教学应用。相关研究包括[卧推技术与肩部负荷](https://doi.org/10.3389/fphys.2024.1393235)和[深蹲生物力学](https://pmc.ncbi.nlm.nih.gov/articles/PMC10987311/)。
+
+编辑 `tools/howto.txt` 时，每个动作单独一段，首行为动作名。操作行用 `标题|操作和自检`，错误行用 `!表现|原因|口令|复查|对照肌|关节动作`。对照肌用英文逗号分隔，无对应肌肉时填 `-`。关节动作用 `joint_muscles.json` 的条目名。重建步骤见下方 0.9 说明。
+
+教学思路参考好人松松[卧推时大臂的运动方向](https://www.bilibili.com/video/BV1YgcdeqE7y/?t=2918)、[蝴蝶机夹胸时的肘角和肩胛](https://www.bilibili.com/video/BV1YgcdeqE7y/?t=2304)、[划船时的肩胛运动](https://www.bilibili.com/video/BV1jEnuz9ESc/?t=3031)和[握距与划船方向](https://www.bilibili.com/video/BV1jEnuz9ESc/?t=4817)。工作区文字稿是自动转录，供定位和归纳使用。
+
+卧推的摆位、挂钩、保护杆、握法和回架另参考 [Barbell Medicine](https://www.barbellmedicine.com/blog/how-to-bench-press/)、[StrongLifts](https://stronglifts.com/bench-press/) 和 [SPC Performance Lab](https://www.spcperformancelab.com.au/guides/powerlifting-guide-how-to-bench-press/)。轻掰杠是辅助理解上臂方向的可选提示。另参考 [ACE 高位下拉](https://www.acefitness.org/resources/everyone/exercise-library/158/seated-lat-pulldown/)、[ACE 腿举](https://www.acefitness.org/resources/everyone/exercise-library/154/seated-leg-press/) 和 [NSCA 罗马尼亚硬拉](https://www.nsca.com/education/articles/kinetic-select/romanian-deadlift-rdl/)。现场器械的锁扣以实际机型为准。
+
+## 0.9 新手动作讲解
+
+- 「准备、做一次、看哪里」对应起始位置、完整动作和复查标准。结合下方 3D 起点与发力位、关节原理和自查结果，判断下一组需要调整的细节。「常见错误」也能直接看到错误原因与纠正方法。
+- 教材要旨是编辑转述。书中举例注明原动作，其他条目说明适用原理。「什么时候增加难度」中的卧推是渐进抗阻示例，具体动作的操作提示和进阶判断由编辑整理。PDF 页按文件中的顺序从 1 开始，解剖附录单独使用印刷页。
+- 重新生成需先有本机书库 `backend/data/library.sqlite`。运行 `tools/.venv/Scripts/python.exe tools/lessons.py` 会读取 `tools/beginner.txt` 和 `tools/lesson_books.txt`，按书名、页码和文本定位片段，缺失或章节冲突时停止。再运行字体子集脚本和 `tools/check.py`。
+- [本机 DeepSeek 调试](../backend/README.md) 使用后端会话密钥。手动输入的模型密钥只保留到应用进程退出，旧版本保存的模型密钥会清除。向远程后端发模型密钥须使用 HTTPS，本机 USB 转发可用 127.0.0.1。服务令牌与模型密钥是不同的凭据。
+
+## 0.8 动作教学、个人课表和热身
+
+- 动作要点先给准备、发力与复查，再对照 3D 起点和发力位。可展开变式说明或点主练肌。自查选项可带入纠偏，未观察到偏差时优先解释稳定用力。教学文字由编辑按动作整理，附录引用仅用于核对关节与肌肉关系。
+- 在课表的训练日旁点「编辑」，调整下轮安排。开始后点「调整计划」，可选择只改今天，或同时记入该课表对应的训练日。课表保存动作顺序、正式组数、目标次数，热身组和实际成绩只存在训练日里。编辑已调整的课表可恢复原安排。个人课表随本地 JSON 备份导入导出，远程训练日志同步不包含个人课表。
+- 在动作记录旁点「热身图解」。对照图取自本项目男女 3D 动作的起点与发力位，轻量预演可能用徒手或辅助版本。一般热身时长参考 [Mayo Clinic](https://www.mayoclinic.org/healthy-lifestyle/fitness/in-depth/weight-training/art-20045842)，专项预演参考 [ACE](https://www.acefitness.org/resources/everyone/blog/5779/the-common-mistakes-people-make-when-warming-up/)。各动作步骤由编辑整理。
+- 重建教学数据时在根目录运行 `tools\.venv\Scripts\python.exe tools/lessons.py`，再运行 `tools\.venv\Scripts\python.exe tools/fonts.py`。若已重建播放模型，分别执行 `node tools/review-motions.mjs Male --warmup` 与 `node tools/review-motions.mjs Female --warmup` 生成图解。
 
 ## 构建
 

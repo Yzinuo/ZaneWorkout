@@ -23,7 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun BookAsk(exerciseName:String="",back:()->Unit){
+@Composable fun BookAsk(exerciseName:String="",localDigest:()->String={""},back:()->Unit){
     val ctx=LocalContext.current
     val focus=LocalFocusManager.current
     val scope=rememberCoroutineScope()
@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
         busy=true
         scope.launch {
             val res=try {
-                Result.success(Config.read(ctx).askRag(text,exerciseName,includeHistory))
+                Result.success(Config.read(ctx).askRag(text,exerciseName,includeHistory,if(includeHistory)localDigest() else ""))
             } catch(x:CancellationException){ throw x }
             catch(_:SecurityException){ Result.failure(Exception("请前往「我的 → 设置 → AI 与云端服务」检查服务令牌")) }
             catch(e:Exception){ Result.failure(Exception("未能连接云端 RAG 服务，请检查网络或服务地址")) }

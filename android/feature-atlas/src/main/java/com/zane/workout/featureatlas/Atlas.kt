@@ -80,7 +80,8 @@ internal fun Exercise.plate()=exercisePlateRes(fig)
     notes:Map<String,String> = emptyMap(),
     add:(Exercise)->Unit,
     noted:(String,String)->Unit,
-    fullscreen:(Boolean)->Unit
+    fullscreen:(Boolean)->Unit,
+    statsOf:(String)->ExercisePersonalStats?={null}
 ) {
     val index=remember(catalog){AtlasIndex(catalog)}
     var current by rememberSaveable { mutableStateOf<String?>(null) }
@@ -122,7 +123,8 @@ internal fun Exercise.plate()=exercisePlateRes(fig)
                 sex=if(sex=="Male") "Female" else "Male"
                 book.sex=sex
             },back={current=null},add={current=null;fullscreen(false);add(item)},noted=noted,
-            savedNote=notes[item.fig] ?: book.note(item.fig))
+            savedNote=notes[item.fig] ?: book.note(item.fig),
+            stats=statsOf(item.fig))
         return
     }
     val all=remember(query,region){
