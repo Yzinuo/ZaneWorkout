@@ -469,6 +469,7 @@ type RAGAskRequest struct {
 	ExerciseName   string `json:"exercise_name"`
 	Source         string `json:"source"`
 	IncludeHistory bool   `json:"include_history"`
+	LocalDigest    string `json:"local_digest"`
 	Limit          int    `json:"limit"`
 }
 
@@ -553,6 +554,9 @@ func (s *Server) handleRAGAsk(c *gin.Context) {
 			digest = sum.Digest
 		}
 	}
+	if req.IncludeHistory && (strings.TrimSpace(digest) == "" || strings.Contains(digest, "暂无")) && strings.TrimSpace(req.LocalDigest) != "" {
+		digest = strings.TrimSpace(req.LocalDigest)
+	}
 
 	key := c.GetHeader("X-API-Key")
 	model := c.GetHeader("X-Model")
@@ -613,7 +617,7 @@ func (s *Server) handleRAGAsk(c *gin.Context) {
 			Excerpt: excerpt,
 		})
 	}
-	answer := "已从教材库检索到以下最相关原文片段。当前未配置或暂无法调用 DeepSeek 模型，先为你展示原书依据；在服务器 /opt/zaneworkout/.env 配置 DEEPSEEK_API_KEY 并重启服务即可开启完整智能综合解答。"
+	answer := "已从教材库检索到以下最相关原文片段。可在「我的 → 设置 → AI 与云端服务」填入 DeepSeek API Key 开启完整智能综合解答。"
 	if mode == "fallback" {
 		answer = "DeepSeek 模型暂时不可用，已自动回退为本地教材检索结果。"
 	}

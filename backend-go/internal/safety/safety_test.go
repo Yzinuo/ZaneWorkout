@@ -26,6 +26,8 @@ func TestIsUnsafe(t *testing.T) {
 		"减脂期蛋白质吃多少不会掉肌肉",
 		"高位下拉耸肩",
 		"lat pulldown technique",
+		"肌肉没酸痛感",
+		"不痛",
 	}
 	for _, s := range safe {
 		if IsUnsafe(s) {

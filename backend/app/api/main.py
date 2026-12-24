@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager, closing
 from typing import Literal
 
 from app.ingest.extract import ASSETS, BASE, JOINT
-from app.llm.provider import choose, configured
+from app.llm.provider import choose, configured, verify_deepseek
 from app.rag.index import DB, Library, anatomy, connect
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -22,6 +22,7 @@ def read(name):
 
 
 books = read("book_cues")
+lessons = read("lessons")
 exercises = read("exercises_v1")
 library = Library()
 lock = threading.Lock()
@@ -60,6 +61,7 @@ class Prescription(Strict):
     biomechanics_reason: str
     citations: list[Citation]
     followup_questions: list[str]
+    lesson_reference: Citation | None = None
 
 
 class RequestBody(Strict):
@@ -122,6 +124,26 @@ def search(q: str = Query(min_length=1, max_length=250)):
     return {"results": retrieval(q)}
 
 
+@app.post("/v1/llm/verify")
+def verify(x_api_key: str = Header(default="")):
+    status = verify_deepseek(x_api_key)
+    return {"valid": status == 200, "http_status": status}
+
+
+def lesson_reference(e):
+    lesson = lessons[e["fig"]]
+    ref = lesson["reading"]
+    with closing(connect()) as db:
+        row = db.execute(
+            "SELECT 1 FROM chunks WHERE source=? AND section=? AND locator=? AND instr(body,?)>0 LIMIT 1",
+            (ref["source"], ref["section"], ref["locator"], ref["anchor"]),
+        ).fetchone()
+    if not row or lesson["name"] != e["zh"]:
+        raise HTTPException(503, "教材条目已变化，请重新核对教学页")
+    return Citation(source=ref["source"], section=ref["section"], locator=ref["locator"],
+                    excerpt=ref["anchor"])
+
+
 def stop():
     return Prescription(
         safety_alert=STOP,
@@ -161,6 +183,8 @@ def solve(req, response, key, model):
     plan = books[e["fig"]]
     if plan["name"] != e["zh"] or e["cues"] != plan["cues"]:
         raise HTTPException(503, "教材版本不一致")
+    lesson = lessons[e["fig"]]
+    fault = next((f for f in lesson["faults"] if "动作偏差·" + f["label"] in req.symptom_tags), None)
     nodes = anatomy["nodes"][req.sex]
     roles = e["roles"][req.sex]
     ids = set()
@@ -184,11 +208,19 @@ def solve(req, response, key, model):
     names = " ".join(sorted({nodes[str(i)]["zh"] for i in ids}))
     actions = plan["actions"] + ([plan["contrast"]] if compare or follow else [])
 
+    evidence = plan["evidence"]
+    if fault:
+        # An exercise can have several unrelated faults. Only use the selected mechanism.
+        evidence = [fault["proof"]] + [
+            row for row in evidence if row["key"] == e["joint"] and row["key"] != fault["proof"]["key"]
+        ]
+        actions = [row["key"] for row in evidence]
+        compare = bool(fault["muscles"])
     query = " ".join([e["zh"], e["en"], names, tags, *actions])
     hits = retrieval(query, actions)
     # Only reviewed rows, matching source, locator and content, may enter the answer.
     refs = []
-    for row in plan["evidence"]:
+    for row in evidence:
         if row["key"] not in actions:
             continue
         hit = next(
@@ -210,7 +242,7 @@ def solve(req, response, key, model):
         )
     if not refs:
         raise HTTPException(503, "没有可核验资料")
-    options = plan["cues"]
+    options = [fault["cue"], "复查 · " + fault["check"], plan["cues"][0]] if fault else plan["cues"]
     # Avoid sending earlier citations or arbitrary client-provided prescriptions to an upstream provider.
     old = [x for x in req.previous.quick_cues if x in options] if follow else []
     payload = {
@@ -220,18 +252,26 @@ def solve(req, response, key, model):
         "training": req.training_context,
         "previous": old,
     }
-    result, mode = choose(payload, options, [r.model_dump() for r in refs], key, model)
+    reading = lesson_reference(e)
+    payload["beginner"] = {
+        "principle": fault["why"] if fault else lesson["reason"],
+        "watch": fault["check"] if fault else lesson["check"],
+        "textbook_summary": lesson["reading"]["summary"],
+    }
+    result, mode = choose(payload, options, [r.model_dump() for r in [*refs, reading]], key, model)
     response.headers["X-Coach-Mode"] = mode
     if result and result.stop:
         return stop()
     order = [0, 1] if compare else [2, 0] if "手臂" in tags and e["zh"] == "高位下拉" else [0, 2]
+    if fault:
+        order = [0, 1]
     if follow:
         order = sorted([0, 1, 2], key=lambda i: options[i] in old)[:2]
     if result:
         order = result.order
     if follow and set(old) == {options[i] for i in order}:
         order = sorted([0, 1, 2], key=lambda i: options[i] in old)[:2]
-    if 1 in order and plan["contrast"] not in actions:
+    if not fault and 1 in order and plan["contrast"] not in actions:
         order = [i for i in order if i != 1]
         order += [i for i in [2, 0] if i not in order]
 
@@ -241,26 +281,31 @@ def solve(req, response, key, model):
     targets = muscles(roles["prime"])
     comps = muscles(roles["compensation"]) if compare else []
 
-    # Compound movements may need a second joint row; avoid attributing every muscle to the first row.
-    reason = "按附录核对的目标关节活动为" + "、".join(plan["actions"]) + "。"
-    if compare and plan["contrast"] in plan["actions"]:
-        reason += "两组肌肉均见于同一活动，不能据此判为代偿。"
-    elif compare:
-        reason += (
-            "另对照"
-            + plan["contrast"]
-            + "涉及的"
-            + comps[0].name_zh
-            + "。点选只表示感受位置，不能证明发生了代偿。"
+    if fault:
+        comps = muscles([int(i) for i, node in nodes.items() if node["zh"] in fault["muscles"]])
+        reason = fault["why"]
+        question = "调整后能做到「" + fault["check"] + "」吗？"
+    else:
+        # Compound movements may need a second joint row; avoid attributing every muscle to the first row.
+        reason = lesson["reason"] + " 按附录核对的目标关节活动为" + "、".join(plan["actions"]) + "。"
+        if compare and plan["contrast"] in plan["actions"]:
+            reason += "两组肌肉均见于同一活动，不能据此判为代偿。"
+        elif compare:
+            reason += (
+                "另对照"
+                + plan["contrast"]
+                + "涉及的"
+                + comps[0].name_zh
+                + "。点选只表示感受位置，不能证明发生了代偿。"
+            )
+        elif names:
+            reason += "你标记了" + names + "，仅凭位置无法判断代偿。"
+        reason += "口令由关节功能推导，教材没有给出个体诊断。"
+        question = (
+            "刚才的动作中，" + options[1].removeprefix("观察").removeprefix("留意").removeprefix("看") + "？"
+            if compare or follow
+            else "能描述一下哪一段最难控制吗？"
         )
-    elif names:
-        reason += "你标记了" + names + "，仅凭位置无法判断代偿。"
-    reason += "口令由关节功能推导，教材没有给出个体诊断。"
-    question = (
-        "刚才的动作中，" + options[1].removeprefix("观察").removeprefix("留意").removeprefix("看") + "？"
-        if compare or follow
-        else "能描述一下哪一段最难控制吗？"
-    )
     return Prescription(
         safety_alert=None,
         quick_cues=[options[i] for i in order],
@@ -268,6 +313,7 @@ def solve(req, response, key, model):
         target_muscles=targets,
         biomechanics_reason=reason,
         citations=refs,
+        lesson_reference=reading,
         followup_questions=[question],
     )
 

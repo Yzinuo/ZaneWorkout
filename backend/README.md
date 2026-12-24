@@ -1,4 +1,17 @@
-# ZaneWorkOut 0.4 · 教材纠偏
+# ZaneWorkOut 0.11 · 教材纠偏
+
+## 临时使用 DeepSeek 调试纠偏
+
+已有本机书库时，在项目根目录运行以下命令。第一行要求已通过 USB 调试或开启模拟器，第二行在终端隐藏输入密钥。仅连接选定设备时执行端口转发，多设备请为 adb 指定 -s。
+
+```powershell
+adb reverse tcp:18765 tcp:18765
+backend/.venv/Scripts/python.exe backend/debug_deepseek.py
+```
+
+在手机「我的 → AI 与云端服务 → 高级服务器配置」把后端地址填为 `http://127.0.0.1:18765`，模型名和模型密钥留空，保存并测试。这个临时服务只监听本机回环地址，不要求服务令牌，仅适用于可信本机。结束时按 Ctrl+C 并运行 `adb reverse --remove tcp:18765`。其他端口的常规启动方式见下文。
+
+调试服务通过 [DeepSeek 官方接口](https://api-docs.deepseek.com/zh-cn/) 使用 deepseek-flash。模型按用户反馈和教材选择候选口令，或要求停练。客户端显示的动作说明、纠错和书籍要旨由编辑整理。FastAPI 每次核对附录和对应的生理学条目，返回单独的 lesson_reference 供手机复核。模型会收到当前动作和反馈、组数摘要、候选口令、对应关节和生理学条目及教学摘要。仅查本机的选项不发起网络请求。这个 Python 服务支持动作纠偏和追问，Go 服务的全书问答、训练同步接口不在此调试服务内。
 
 ## 运行
 
@@ -32,7 +45,7 @@ Invoke-RestMethod http://127.0.0.1:8765/health
 
 ## 资料范围与重建
 
-- 9 本 PDF / EPUB 共 37,325 个片段。索引保留章节、PDF 文档页或 EPUB 章节文件名。附录单独使用印刷页码。健康检查里的 pages 统计有文本的页或节。扫描件 OCR 和排版转录可能有错，检索结果需对照原件。当前未用其他书籍中的未经核对片段生成训练建议。
+- 9 本 PDF / EPUB 共 37,325 个片段。索引保留章节、PDF 文档页或 EPUB 章节文件名。附录单独使用印刷页码。健康检查里的 pages 统计有文本的页或节。扫描件 OCR 和排版转录可能有错，检索结果需对照原件。教学页另使用已核对的生理学条目，原文定位见 tools/lesson_books.txt。
 - 将新的 PDF 或 EPUB 放到项目根目录后，执行 `python -m app.ingest`。全文页缓存按文件摘要区分，SQLite 中按同名书替换。更名或移除旧书不会自动清除旧索引。扫描件自动使用 RapidOCR。Windows 安装中文 OCR 语言包及 requirements-win.txt 后，可先运行 `python -m app.ingest.windows` 预缓存中国居民膳食营养素参考摄入量，再运行通用命令。
 - 表格来自《推拿按摩的解剖学基础》第 6 版附录第 409–413 页。脚本按表格行归一化空格、标点和分栏。第 413 页末行踇趾外展疑似原表印刷错误，已排除。正文索引采用双语术语扩展、概念与词频哈希向量、SQLite FTS5 BM25 和 RRF，取前 6 条。动作专属的已校对表格行优先纳入，只有原文、页码、标题一致的记录可用于纠偏。
 - 40 个动作的每条口令属于编辑根据关节功能推导的观察提示。教材能支持相关肌肉参与某种关节活动，不能由此判定个人代偿、训练负荷、临床问题或证明每个动作的最佳做法。体感位置仅用于提示观察方向。髋外展的两组肌肉均可参与该运动。应用中的个人笔记由用户自行保存。
@@ -45,6 +58,8 @@ GET /health 返回索引统计，GET /v1/knowledge/search?q=upper%20trapezius �
 ```json
 {"exercise_name":"高位下拉","sex":"Male","selected_anatomy_nodes":[1795],"symptom_tags":["目标肌没感觉"],"user_note":"","training_context":"已完成 1 组"}
 ```
+
+从常见错误点「带入纠偏」时，客户端会在 `symptom_tags` 中附带一项，如 `动作偏差·手腕后折`。服务只在当前动作的离线条目中匹配标签。匹配后优先检索该关节的书页，再核对动作主关节。卧推手腕后折对应腕屈和肩水平内收。附录只列关节活动和参与肌，调整方法是教学应用。更新 `lessons.json` 后需重启正在运行的 FastAPI 服务。
 
 POST /v1/followup 在同样的请求中增加 previous（上一轮完整响应对象）和 feedback（本轮反馈）。响应头 X-Coach-Mode 标识 local、model、fallback 或 safety。任何非空 safety_alert 优先于所有口令。
 

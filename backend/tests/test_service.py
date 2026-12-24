@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from app.api.main import JOINT, STOP, app, books, exercises
+from app.api.main import JOINT, STOP, app, books, exercises, lessons
 from fastapi.testclient import TestClient
 
 
@@ -28,6 +28,10 @@ class Tests(unittest.TestCase):
                     dict(exercise_name=e["zh"], sex=sex, selected_anatomy_nodes=b["compensation"][:1])
                 )
                 self.assertFalse(result["safety_alert"])
+                ref = lessons[e["fig"]]["reading"]
+                self.assertEqual(result["lesson_reference"]["locator"], ref["locator"])
+                self.assertEqual(result["lesson_reference"]["excerpt"], ref["anchor"])
+                self.assertIn(lessons[e["fig"]]["reason"], result["biomechanics_reason"])
                 self.assertEqual([m["id"] for m in result["target_muscles"]], b["prime"])
                 self.assertEqual([m["id"] for m in result["compensating_muscles"]], b["compensation"])
                 self.assertEqual(result["quick_cues"], expected["cues"][:2])
@@ -44,6 +48,17 @@ class Tests(unittest.TestCase):
                     ],
                 )
 
+    def test_fault_specific_evidence(self):
+        for lesson in lessons.values():
+            for fault in lesson["faults"]:
+                data = dict(exercise_name=lesson["name"], symptom_tags=["动作偏差·" + fault["label"]])
+                result = self.post(data)
+                self.assertEqual(result["biomechanics_reason"], fault["why"])
+                self.assertEqual(result["quick_cues"], [fault["cue"], "复查 · " + fault["check"]])
+                self.assertEqual(result["citations"][0]["excerpt"], fault["proof"]["excerpt"])
+                self.assertEqual({n["name_zh"] for n in result["compensating_muscles"]}, set(fault["muscles"]))
+        self.assertEqual(self.post(dict(data, user_note="手指麻木"))["safety_alert"], STOP)
+
     def test_symptom(self):
         data = {"exercise_name": "高位下拉", "symptom_tags": ["目标肌没感觉"]}
         first = self.post(data)
@@ -56,6 +71,12 @@ class Tests(unittest.TestCase):
             answer = self.post(dict(data, selected_anatomy_nodes=[alias]))
             self.assertIn("斜方肌降部", [m["name_zh"] for m in answer["compensating_muscles"]])
             self.assertIn("背阔肌", [m["name_zh"] for m in answer["target_muscles"]])
+
+    def test_wrong_lesson_page(self):
+        with patch.dict(lessons["FIG.001"]["reading"], {"locator": "PDF 页 999999"}):
+            self.assertEqual(
+                self.client.post("/v1/diagnose", json={"exercise_name": "高位下拉"}).status_code, 503
+            )
 
     @patch("app.api.main.choose", side_effect=AssertionError("unsafe calls blocked"))
     def test_stop(self, _):
