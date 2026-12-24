@@ -1,8 +1,10 @@
 package com.zane.workout.featureatlas
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -12,7 +14,11 @@ import com.zane.workout.coredatabase.*
 
 @Composable internal fun BookRows(e:Exercise){
     var expand by remember {mutableStateOf(false)}
-    QuietAction(if(expand)"收起" else "关节活动表 ›",color=Paper.ink){expand=!expand}
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{expand=!expand},
+        verticalAlignment=Alignment.CenterVertically){
+        Text(e.joint+" · 附录 p.${e.page}",style=Paper.caption,color=Paper.tertiary,modifier=Modifier.weight(1f))
+        Text(if(expand)"收起 ▴" else "展开 ▾",style=Paper.caption.copy(fontSize=12.5.sp),color=Paper.ink)
+    }
     if(expand){
         Text("《推拿按摩的解剖学基础》附录 · 单关节功能对照",style=Paper.caption,color=Paper.muted)
         e.proofs.forEach{

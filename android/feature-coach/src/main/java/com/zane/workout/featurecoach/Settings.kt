@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.input.*
@@ -19,6 +20,7 @@ import kotlinx.coroutines.*
     BasicTextField(value,edit,Modifier.fillMaxWidth().background(Paper.inset,Paper.corner)
         .border(1.dp,Paper.rule,Paper.corner).heightIn(min=48.dp).padding(horizontal=12.dp,vertical=12.dp),
         textStyle=Paper.label.copy(color=Paper.ink),
+        cursorBrush=SolidColor(Paper.action),
         singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(secret)KeyboardType.Password else KeyboardType.Text),
         visualTransformation=if(secret)PasswordVisualTransformation() else VisualTransformation.None,
         decorationBox={inner->Box(contentAlignment=Alignment.CenterStart){
@@ -57,11 +59,13 @@ import kotlinx.coroutines.*
     var showKey by remember{mutableStateOf(false)}
     var showAdvanced by remember{mutableStateOf(false)}
     Column(Modifier.fillMaxSize().background(Paper.canvas).imePadding()) {
-        TopBar("AI 后端服务",back=back)
+        TopBar("AI 与云端服务",back=back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(Paper.gutter),verticalArrangement=Arrangement.spacedBy(16.dp)){
             Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text("DeepSeek API Key",style=Paper.title)
+                Field(c.key,"sk-...",secret=!showKey){c=c.copy(key=it);status="";statusWarn=false}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text("DeepSeek API Key",style=Paper.title,modifier=Modifier.weight(1f))
+                    Text("仅存本机",style=Paper.caption,color=Paper.muted,modifier=Modifier.weight(1f))
                     QuietAction("粘贴",color=Paper.ink,align=Alignment.CenterEnd){
                         clipboard.getText()?.text?.trim()?.takeIf{it.isNotEmpty()}?.let{
                             c=c.copy(key=it);status="";statusWarn=false
@@ -80,9 +84,6 @@ import kotlinx.coroutines.*
                         }
                     }
                 }
-                Field(c.key,"sk-...",secret=!showKey){c=c.copy(key=it);status="";statusWarn=false}
-                Text("服务器已预设，填入 DeepSeek API Key 即可启用；密钥仅存本机。",
-                    style=Paper.caption,color=Paper.muted)
             }
 
             PrimaryAction(if(busy)"检测中…" else "保存并测试连接",Modifier.fillMaxWidth(),enabled=!busy){
@@ -153,7 +154,7 @@ import kotlinx.coroutines.*
                         Field(c.base,Config.DEFAULT_CLOUD_URL){c=c.copy(base=it);status="";statusWarn=false}
                     }
                     Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
-                        Text("模型名称（默认 deepseek-chat）",style=Paper.caption,color=Paper.muted)
+                        Text("模型名称",style=Paper.caption,color=Paper.muted)
                         Field(c.model,"deepseek-chat"){c=c.copy(model=it);status="";statusWarn=false}
                     }
                     Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
@@ -165,8 +166,6 @@ import kotlinx.coroutines.*
                         status="已恢复默认服务器预设，请点击上方按钮保存"
                         statusWarn=false
                     }
-                    Text("当前通过 HTTP 连接云服务器，如后续绑定域名并启用 HTTPS 可在此更新地址以加密传输。",
-                        style=Paper.caption,color=Paper.muted)
                 }
             }
         }

@@ -115,7 +115,12 @@ class AtlasIndex(catalog:Catalog) {
 
 fun redFlag(input:String):Boolean {
     val text=input.lowercase().filter { it.isLetter() }
-    return listOf("痛","刺疼","疼","麻木","发麻","麻了","放射","拉伤","受伤","扭伤","肿胀","pain","numb","tingl","酥麻","麻痹","针刺","关节不适","关节弹响","脱臼","撕裂","胸闷","头晕","呼吸困难","sharp","radiat","injury","sprain","strain","hurts").any(text::contains)
+    val acute=listOf("锐痛","刺痛","刺疼","剧痛","关节痛","弹响伴痛","麻木","发麻","麻了","放射","拉伤","受伤","扭伤","肿胀","pain","numb","tingl","酥麻","麻痹","针刺","关节不适","关节弹响","脱臼","撕裂","胸闷","头晕","呼吸困难","sharp","radiat","injury","sprain","strain","hurts")
+    if(acute.any(text::contains))return true
+    val residual=text
+        .replace(Regex("(没|没有|不|无|不算|并非|不是)(什么)?(酸|胀)?[痛疼](感)?"),"")
+        .replace(Regex("酸[痛疼]"),"")
+    return listOf("痛","疼").any(residual::contains)
 }
 const val STOP="请立即停练，不要带痛继续。请咨询运动医学医生或物理治疗师。"
 
@@ -128,6 +133,9 @@ class Notebook(context:Context) {
     var theme:String
         get()=prefs.getString("theme","paper")!!
         set(value){ prefs.edit().putString("theme",value).apply() }
+    var activePlan:String
+        get()=prefs.getString("active_plan","")!!
+        set(value){ prefs.edit().putString("active_plan",value).apply() }
     var hinted:Boolean
         get()=prefs.getBoolean("hint",false)
         set(value){prefs.edit().putBoolean("hint",value).apply()}
@@ -135,14 +143,19 @@ class Notebook(context:Context) {
         get()=prefs.getStringSet("favorites",emptySet()).orEmpty().toSet()
         set(value){prefs.edit().putStringSet("favorites",value).apply()}
     fun recent()=prefs.getString("recent","").orEmpty().split(',').filter { it.isNotEmpty() }
+    fun setRecent(list:List<String>){
+        prefs.edit().putString("recent",list.distinct().take(3).joinToString(",")).apply()
+    }
     fun visit(fig:String):List<String> {
         val updated=(listOf(fig)+recent()).distinct().take(3)
         prefs.edit().putString("recent",updated.joinToString(",")).apply()
         return updated
     }
     fun note(fig:String)=prefs.getString("note.$fig","").orEmpty()
+    fun clearNote(fig:String){ prefs.edit().putString("note.$fig","").apply() }
     fun save(fig:String,value:String){
-        require(!redFlag(value))
-        prefs.edit().putString("note.$fig",value.trim()).apply()
+        val cleaned=value.trim()
+        if(cleaned.isNotEmpty())require(!redFlag(cleaned))
+        prefs.edit().putString("note.$fig",cleaned).apply()
     }
 }

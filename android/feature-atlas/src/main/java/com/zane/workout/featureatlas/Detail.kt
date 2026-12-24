@@ -28,11 +28,13 @@ import com.zane.workout.coreanatomy3d.*
 import kotlin.math.*
 
 @Composable fun Detail(e:Exercise,nodes:Map<Int,Node>,sex:String,book:Notebook,initialCue:Int?,favorite:Boolean,
-    toggleFavorite:()->Unit,switch:()->Unit,back:()->Unit,add:(()->Unit)?=null,noted:(String,String)->Unit) {
+    toggleFavorite:()->Unit,switch:()->Unit,back:()->Unit,add:(()->Unit)?=null,noted:(String,String)->Unit,
+    savedNote:String=book.note(e.fig)) {
     val guides=remember(e){ e.guides }
     var issue by rememberSaveable { mutableStateOf(initialCue) }
     var tab by rememberSaveable { mutableIntStateOf(if(initialCue==null)0 else 2) }
-    var note by remember { mutableStateOf(book.note(e.fig)) }
+    var note by remember { mutableStateOf(savedNote) }
+    LaunchedEffect(savedNote){ note=savedNote }
     var undoNote by rememberSaveable { mutableStateOf<String?>(null) }
     var flip by remember { mutableIntStateOf(0) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -96,7 +98,7 @@ import kotlin.math.*
         Column(Modifier.fillMaxWidth().height(top).graphPaper()) {
             Row(Modifier.fillMaxWidth().background(Paper.canvas).heightIn(min=48.dp).padding(horizontal=14.dp),
                 verticalAlignment=Alignment.CenterVertically) {
-                Row(Modifier.heightIn(min=48.dp).clickable(onClick=back).padding(end=12.dp),
+                Row(Modifier.heightIn(min=48.dp).clickable(onClick=back).padding(end=10.dp),
                     verticalAlignment=Alignment.CenterVertically){
                     Canvas(Modifier.size(8.dp,12.dp)){
                         val sw=1.5.dp.toPx()
@@ -106,7 +108,10 @@ import kotlin.math.*
                     Spacer(Modifier.width(5.dp))
                     Text("返回",style=Paper.label.copy(fontSize=13.sp),color=Paper.ink)
                 }
-                Spacer(Modifier.weight(1f))
+                Text(e.fig+" · "+e.en,fontFamily=Paper.latin,fontSize=15.sp,color=Paper.muted,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,
+                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier=Modifier.weight(1f).padding(horizontal=8.dp))
                 if(motionMode && animated){
                     OutlineAction("回解剖",onClick=::rest)
                 }
@@ -124,16 +129,27 @@ import kotlin.math.*
                             Legend(compare)
                             if(!animated)JointArc(binding.rom,progress,e.joint)
                             if(!motionMode){
-                                Column(Modifier.align(Alignment.CenterEnd).padding(end=8.dp,top=20.dp),
-                                    verticalArrangement=Arrangement.spacedBy(5.dp),horizontalAlignment=Alignment.End){
-                                    StageTool(if(peel)"还原" else "剥离",peel){peel=!peel}
-                                    StageTool(if(sex=="Male")"♂ 男" else "♀ 女",false,
-                                        desc=if(sex=="Male")"切换至女性模型" else "切换至男性模型"){clearSelection();switch()}
-                                    if(preset.fade.isNotEmpty()){
-                                        StageTool(if(reveal)"透视" else "全层",reveal){clearSelection();reveal=!reveal;peel=false}
+                                Column(Modifier.align(Alignment.CenterEnd).padding(end=8.dp,top=16.dp),
+                                    verticalArrangement=Arrangement.spacedBy(8.dp),horizontalAlignment=Alignment.End){
+                                    Column(Modifier.width(52.dp).clip(Paper.corner)
+                                        .background(Paper.elevated.copy(alpha=.92f))
+                                        .border(1.dp,Paper.rule,Paper.corner)){
+                                        RailTool(if(peel)"还原" else "剥离",peel,isToggle=true){peel=!peel}
+                                        if(preset.fade.isNotEmpty()){
+                                            Rule()
+                                            RailTool(if(reveal)"透视" else "全层",reveal,isToggle=true){clearSelection();reveal=!reveal;peel=false}
+                                        }
                                     }
-                                    StageTool("转面",false){clearSelection();flip++}
-                                    StageTool("复位",false){rest();peel=false;reveal=true}
+                                    Column(Modifier.width(52.dp).clip(Paper.corner)
+                                        .background(Paper.elevated.copy(alpha=.92f))
+                                        .border(1.dp,Paper.rule,Paper.corner)){
+                                        RailTool(if(sex=="Male")"♂ 男" else "♀ 女",false,
+                                            desc=if(sex=="Male")"切换至女性模型" else "切换至男性模型"){clearSelection();switch()}
+                                        Rule()
+                                        RailTool("转面",false){clearSelection();flip++}
+                                        Rule()
+                                        RailTool("复位",false){rest();peel=false;reveal=true}
+                                    }
                                 }
                             }
                         }
@@ -186,16 +202,28 @@ import kotlin.math.*
                     rate={speed=if(speed==2f).25f else speed*2})
             }
         }
-        Column(Modifier.fillMaxWidth().height(height-top).clipToBounds().align(Alignment.BottomCenter).background(Paper.elevated)) {
-            Rule(true)
+        val drawerShape=androidx.compose.foundation.shape.RoundedCornerShape(topStart=10.dp,topEnd=10.dp)
+        Column(Modifier.fillMaxWidth().height(height-top).clip(drawerShape).align(Alignment.BottomCenter)
+            .background(Paper.elevated).border(1.dp,Paper.strong,drawerShape)) {
             Column(Modifier.fillMaxWidth().draggable(dragHandle,Orientation.Vertical,onDragStopped={ velocity->
                 val projected=(drag ?: fraction)+velocity*.12f/total
                 dock=stops.indices.minBy{abs(stops[it]-projected)}
                 drag=null
             })) {
                 if(dock==2 && drag==null) {
-                    Box(Modifier.fillMaxWidth().height(48.dp).clickable {dock=1}.semantics{contentDescription="打开动作手稿"},
-                        contentAlignment=Alignment.Center){Grip()}
+                    Column(Modifier.fillMaxWidth().height(49.dp).clickable {dock=1}
+                        .semantics{contentDescription="打开动作手稿"},
+                        horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.Center){
+                        Grip()
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Text(e.zh,style=Paper.caption.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.ink,
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text("⌃",style=Paper.caption.copy(fontSize=13.sp),color=Paper.muted)
+                        }
+                    }
                 } else {
                     Box(Modifier.fillMaxWidth().padding(top=8.dp,bottom=2.dp),contentAlignment=Alignment.Center){Grip()}
                     Row(Modifier.fillMaxWidth().padding(start=Paper.gutter,end=14.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -273,21 +301,15 @@ import kotlin.math.*
                             QuietAction("＋ 记一条个人口令",color=Paper.ink){editing=true}
                             Rule()
                         }
-                        if(guides.size>1){
-                            Spacer(Modifier.height(22.dp))
-                            Postures(e.fig)
-                        }
                         Text(e.fig+"  /  "+e.en,fontFamily=Paper.latin,fontSize=17.sp,color=Paper.muted,
-                            modifier=Modifier.padding(top=16.dp))
-                        Text(e.joint+"  ·  附录 p.${e.page}",
-                            Modifier.padding(top=2.dp,bottom=4.dp),style=Paper.caption,color=Paper.tertiary)
+                            modifier=Modifier.padding(top=16.dp,bottom=2.dp))
                         BookRows(e)
                     }
                     1->MuscleList(nodes,binding,marked,inspecting){ id->
                         inspect(id)
                     }
                     2->{
-                        IssueOptions(guides,::showIssue){safety=true;playing=false}
+                        IssueOptions(guides,issue,::showIssue){safety=true;playing=false}
                         Rule()
                         if(cue!=null){
                             Text(cue.label,Modifier.padding(top=12.dp),style=Paper.caption,color=Paper.brass)
@@ -352,22 +374,33 @@ import kotlin.math.*
             BackHandler{safety=false}
             Column(Modifier.fillMaxSize().background(Paper.canvas).padding(Paper.gutter).verticalScroll(rememberScrollState())) {
                 SafetyNotice()
-                Spacer(Modifier.height(12.dp))
-                OutlineAction("返回动作库",onClick=back)
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+                    OutlineAction("关闭提示"){safety=false}
+                    QuietAction("返回"){back()}
+                }
             }
         }
     }
 }
 
-@Composable private fun StageTool(text:String, active:Boolean, desc:String?=null, onClick:()->Unit){
-    Box(Modifier.height(30.dp).clip(Paper.corner)
-        .background(if(active) Paper.action else Paper.elevated.copy(alpha=.90f))
-        .border(1.dp,if(active) Paper.action else Paper.rule,Paper.corner)
+@Composable private fun RailTool(text:String, active:Boolean, isToggle:Boolean=false, desc:String?=null, onClick:()->Unit){
+    Column(Modifier.fillMaxWidth().heightIn(min=42.dp)
+        .background(if(active && !isToggle) Paper.action else if(active) Paper.tint else Color.Transparent)
         .clickable(onClick=onClick)
         .let { if(desc!=null) it.semantics { contentDescription=desc } else it }
-        .padding(horizontal=8.dp),contentAlignment=Alignment.Center){
-        Text(text,style=Paper.caption.copy(fontSize=11.5.sp,fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal),
-            color=if(active) Paper.onAction else Paper.ink,maxLines=1)
+        .padding(horizontal=4.dp,vertical=6.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,
+        verticalArrangement=Arrangement.Center){
+        if(isToggle){
+            Box(Modifier.size(5.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if(active) Paper.positive else Paper.strong))
+            Spacer(Modifier.height(3.dp))
+        }
+        Text(text,style=Paper.caption.copy(fontSize=11.sp,lineHeight=13.sp,
+            fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal),
+            color=if(active && !isToggle) Paper.onAction else if(active) Paper.positive else Paper.ink,
+            maxLines=1)
     }
 }
 
@@ -379,7 +412,8 @@ import kotlin.math.*
         val progress=playhead()
         when {progress<.46f->0;progress>.54f->2;else->1}
     }}
-    Row(Modifier.fillMaxWidth().background(Paper.canvas).padding(horizontal=12.dp),
+    Column(Modifier.fillMaxWidth().background(Paper.canvas)){
+    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Box(Modifier.heightIn(min=48.dp).clickable(onClick=toggle),contentAlignment=Alignment.Center){
             Row(Modifier.height(34.dp).clip(Paper.corner)
@@ -416,20 +450,20 @@ import kotlin.math.*
         OutlineAction(when(speed){1f->"1×";2f->"2×";else->"$speed×"},
             modifier=Modifier.semantics{stateDescription="播放速度 $speed 倍"}){rate()}
     }
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(8.dp))
+    }
 }
 
 @Composable private fun Grip(){
-    Box(Modifier.width(32.dp).height(2.5.dp).background(Paper.strong,Paper.corner))
+    Box(Modifier.width(36.dp).height(3.5.dp).background(Paper.strong,Paper.corner))
 }
 
 @Composable private fun BoxScope.Legend(compare:Boolean) {
     val keys=if(compare)listOf("目标" to Paper.positive,"对照" to Paper.warning)
         else listOf("主动" to Paper.prime,"协同" to Paper.assist,"稳定" to Paper.steady)
     Column(Modifier.align(Alignment.TopStart).padding(8.dp)
-        .background(Paper.elevated.copy(alpha=.88f),Paper.corner)
-        .border(1.dp,Paper.rule,Paper.corner)
-        .padding(horizontal=7.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        .background(Paper.canvas.copy(alpha=.74f),Paper.corner)
+        .padding(horizontal=7.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
         keys.forEach { (title,color)->
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).background(color))
@@ -484,7 +518,7 @@ import kotlin.math.*
     val value=angles[i]+(angles[i+1]-angles[i])*(scaled-i)
     val start=when {joint.startsWith("肩")->90f;joint.startsWith("髋")->120f;else->180f}
     val delta=(angles.last()-angles.first()).toFloat()
-    var showAngle by rememberSaveable {mutableStateOf(false)}
+    var showAngle by rememberSaveable {mutableStateOf(true)}
     Column(Modifier.align(Alignment.TopEnd).padding(end=8.dp,top=8.dp)
         .background(Paper.canvas.copy(alpha=.86f),Paper.corner)
         .border(1.dp,Paper.rule,Paper.corner)

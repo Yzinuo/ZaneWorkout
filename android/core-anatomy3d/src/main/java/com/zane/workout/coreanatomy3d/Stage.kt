@@ -125,9 +125,10 @@ import kotlinx.coroutines.*
                         withTimeoutOrNull(10000) {
                             while(!engine.motionReady()) withFrameNanos { engine.render(it,time()) }
                         }
+                        loading=false
                     }
-                    loading=false
                     ready(true)
+                    // Keep preview visible until onSurfaceTextureUpdated fires (prevents blank transparent stage)
                     while(isActive) withFrameNanos { engine.render(it,time()) }
                 } catch(e:CancellationException){throw e}
                 catch(e:Exception){

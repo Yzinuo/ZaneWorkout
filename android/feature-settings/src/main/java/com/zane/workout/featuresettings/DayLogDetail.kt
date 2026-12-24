@@ -64,8 +64,10 @@ import java.time.LocalDate
                         )
                     }
                 }
-                val sub=session?.title?.ifBlank{"自由训练"} ?: "无训练记录"
-                Text(sub,style=Paper.caption,color=Paper.muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                val sub=session?.title?.ifBlank{"自由训练"}.orEmpty()
+                if(sub.isNotEmpty()){
+                    Text(sub,style=Paper.caption,color=Paper.muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
             }
         }
         Rule(true)
@@ -75,9 +77,9 @@ import java.time.LocalDate
                 Modifier.fillMaxWidth().weight(1f).padding(Paper.gutter),
                 verticalArrangement=Arrangement.spacedBy(12.dp)
             ){
-                Text("该日无训练记录",style=Paper.subtitle,color=Paper.muted)
+                Text("无训练记录",style=Paper.subtitle,color=Paper.muted)
                 if(isToday && onEditToday!=null){
-                    OutlineAction("前往「今日训练」开始记录 ›",fillWidth=true,onClick=onEditToday)
+                    OutlineAction("继续今日训练",fillWidth=true,onClick=onEditToday)
                 }
             }
             return@Column
@@ -92,109 +94,98 @@ import java.time.LocalDate
         }
         val completedLifts=session.lifts.filter{it.completed>0}
         val pendingLifts=session.lifts.filter{it.completed==0}
-        val stretches=remember(session,t.book.sex){t.recommend(session,t.book.sex)}
+        val loggedStretches=remember(session,t.stretches){
+            t.stretches.filter{it.id in session.doneStretches}
+        }
 
         Column(
             Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=Paper.gutter)
         ){
+            // Single baseline KPI strip — zero redundant headers
             Row(
                 Modifier.fillMaxWidth().padding(vertical=16.dp),
+                verticalAlignment=Alignment.Bottom,
                 horizontalArrangement=Arrangement.SpaceBetween
             ){
-                Column{
-                    Text("总容量",style=Paper.caption,color=Paper.muted)
-                    Row(Modifier.padding(top=2.dp)){
-                        Text(kgText(session.volume),style=Paper.heroStat.copy(fontSize=26.sp,lineHeight=30.sp),
-                            color=Paper.ink,modifier=Modifier.alignByBaseline())
-                        Text(" kg",style=Paper.micro,color=Paper.muted,modifier=Modifier.alignByBaseline())
-                    }
+                Row(Modifier.alignByBaseline()){
+                    Text(kgText(session.volume),style=Paper.heroStat.copy(fontSize=30.sp,lineHeight=34.sp),
+                        color=Paper.ink,modifier=Modifier.alignByBaseline())
+                    Text(" kg",style=Paper.micro,color=Paper.muted,modifier=Modifier.alignByBaseline())
                 }
-                Column(horizontalAlignment=Alignment.CenterHorizontally){
-                    Text("完成组数",style=Paper.caption,color=Paper.muted)
-                    Row(Modifier.padding(top=2.dp)){
-                        Text("${session.count}",style=Paper.heroStat.copy(fontSize=26.sp,lineHeight=30.sp),
-                            color=if(session.count>0)Paper.positive else Paper.ink,modifier=Modifier.alignByBaseline())
-                        Text(" / $totalSets",style=Paper.micro,color=Paper.muted,modifier=Modifier.alignByBaseline())
-                    }
-                }
-                Column(horizontalAlignment=Alignment.End){
-                    Text("训练动作",style=Paper.caption,color=Paper.muted)
-                    Row(Modifier.padding(top=2.dp)){
-                        Text("${session.lifts.size}",style=Paper.heroStat.copy(fontSize=26.sp,lineHeight=30.sp),
-                            color=Paper.ink,modifier=Modifier.alignByBaseline())
-                        Text(" 项",style=Paper.caption,color=Paper.muted,modifier=Modifier.alignByBaseline())
-                    }
-                }
+                Text("${session.count} / $totalSets 组 · ${session.lifts.size} 项",
+                    style=Paper.number.copy(fontSize=13.sp),
+                    color=if(session.count>0)Paper.positive else Paper.muted,
+                    modifier=Modifier.alignByBaseline())
             }
             Rule()
 
-            Column(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text("训练部位",style=Paper.caption,color=Paper.muted)
+            // Compact region chips + prime muscle line (zero "训练部位" / "主练肌群 ·" labels)
+            Column(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 FlowRow(
                     horizontalArrangement=Arrangement.spacedBy(8.dp),
-                    verticalArrangement=Arrangement.spacedBy(8.dp)
+                    verticalArrangement=Arrangement.spacedBy(6.dp)
                 ){
                     regions.forEach{r->
                         val done=session.count>0 && r.completedSets>0
-                        val text=if(done)"${r.region} · ${r.completedSets}组" else "${r.region} · ${r.plannedSets}组 计划"
                         Text(
-                            text,
-                            style=Paper.caption.copy(fontSize=12.5.sp,fontWeight=if(done)FontWeight.SemiBold else FontWeight.Normal),
+                            if(done)"${r.region} ${r.completedSets}组" else r.region,
+                            style=Paper.caption.copy(fontSize=12.sp,fontWeight=if(done)FontWeight.SemiBold else FontWeight.Normal),
                             color=if(done)Paper.positive else Paper.muted,
                             modifier=Modifier.clip(Paper.corner)
                                 .background(if(done)Paper.tint else Paper.inset)
-                                .padding(horizontal=10.dp,vertical=5.dp)
+                                .padding(horizontal=9.dp,vertical=4.dp)
                         )
                     }
                 }
                 if(primeSummary.isNotBlank()){
-                    Text("主练肌群 · $primeSummary",style=Paper.caption.copy(lineHeight=18.sp),color=Paper.muted)
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Box(Modifier.size(6.dp).background(Paper.prime))
+                        Spacer(Modifier.width(7.dp))
+                        Text(primeSummary,style=Paper.caption.copy(lineHeight=18.sp),color=Paper.muted)
+                    }
                 }
             }
             Rule(true)
 
-            if(completedLifts.isNotEmpty()){
-                Text("已完成动作明细",style=Paper.caption,color=Paper.positive,
-                    modifier=Modifier.padding(top=14.dp,bottom=4.dp))
-                completedLifts.forEachIndexed{idx,lift->
-                    if(idx>0)Rule()
-                    LiftDetailBlock(t,d,lift,onOpenExercise)
-                }
+            completedLifts.forEachIndexed{idx,lift->
+                if(idx>0)Rule()
+                LiftDetailBlock(t,d,lift,onOpenExercise)
             }
 
             if(pendingLifts.isNotEmpty()){
-                if(completedLifts.isNotEmpty())Rule(true)
-                Text("未打卡计划",style=Paper.caption,color=Paper.muted,
-                    modifier=Modifier.padding(top=14.dp,bottom=4.dp))
+                if(completedLifts.isNotEmpty()){
+                    Rule(true)
+                    Text("计划中",style=Paper.caption,color=Paper.muted,
+                        modifier=Modifier.padding(top=12.dp,bottom=2.dp))
+                }
                 pendingLifts.forEachIndexed{idx,lift->
                     if(idx>0)Rule()
                     LiftDetailBlock(t,d,lift,onOpenExercise)
                 }
             }
 
-            if(stretches.isNotEmpty()){
-                Spacer(Modifier.height(8.dp))
+            if(loggedStretches.isNotEmpty()){
+                Spacer(Modifier.height(6.dp))
                 Rule(true)
-                Text("当日关联拉伸",style=Paper.caption,color=Paper.positive,
-                    modifier=Modifier.padding(top=14.dp,bottom=4.dp))
-                stretches.forEachIndexed{idx,s->
+                Text("已拉伸",style=Paper.caption,color=Paper.positive,
+                    modifier=Modifier.padding(top=12.dp,bottom=2.dp))
+                loggedStretches.forEachIndexed{idx,s->
                     if(idx>0)Rule()
                     Row(
                         Modifier.fillMaxWidth().padding(vertical=10.dp),
                         verticalAlignment=Alignment.CenterVertically
                     ){
-                        Column(Modifier.weight(1f)){
-                            Text(s.title,style=Paper.label,color=Paper.ink)
-                            Text(s.group,style=Paper.caption,color=Paper.muted,modifier=Modifier.padding(top=2.dp))
-                        }
+                        Text(s.title,style=Paper.label,color=Paper.ink,modifier=Modifier.weight(1f))
                         Text(s.dose,style=Paper.number.copy(fontSize=12.5.sp),color=Paper.muted)
+                        Spacer(Modifier.width(10.dp))
+                        Text("✓",style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),color=Paper.positive)
                     }
                 }
             }
 
             if(isToday && onEditToday!=null){
                 Spacer(Modifier.height(14.dp))
-                OutlineAction("前往「今日训练」继续打卡 ›",fillWidth=true,onClick=onEditToday)
+                OutlineAction("继续今日训练",fillWidth=true,onClick=onEditToday)
             }
             Spacer(Modifier.height(36.dp))
         }
@@ -212,21 +203,15 @@ import java.time.LocalDate
     val liftVol=lift.sets.sumOf(SetLine::grams)
     val cue=d.notes[lift.fig].orEmpty()
 
-    Column(Modifier.fillMaxWidth().padding(vertical=12.dp)){
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            if(doneLift){
-                Box(Modifier.size(7.dp).background(Paper.positive))
-            } else {
-                Box(Modifier.size(7.dp).border(1.dp,Paper.tick))
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                e.region,
-                style=Paper.caption.copy(fontSize=11.sp,fontWeight=FontWeight.SemiBold),
-                color=if(doneLift)Paper.primeInk else Paper.muted,
-                modifier=Modifier.clip(Paper.corner).background(Paper.inset).padding(horizontal=6.dp,vertical=2.dp)
-            )
-            Spacer(Modifier.width(8.dp))
+    // Pure Editorial Ruled Layout — zero nested cards, zero repeated units
+    Column(Modifier.fillMaxWidth().padding(vertical=8.dp)){
+        Row(
+            Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{onOpenExercise(lift.fig)},
+            verticalAlignment=Alignment.CenterVertically
+        ){
+            if(doneLift)Box(Modifier.size(7.dp).background(Paper.positive))
+            else Box(Modifier.size(7.dp).border(1.dp,Paper.tick))
+            Spacer(Modifier.width(9.dp))
             Text(
                 e.zh,
                 style=Paper.title.copy(fontSize=18.sp,lineHeight=22.sp),
@@ -235,71 +220,51 @@ import java.time.LocalDate
                 maxLines=1,
                 overflow=TextOverflow.Ellipsis
             )
-            Text(
-                "${kgText(liftVol)} kg",
-                style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),
-                color=if(doneLift)Paper.ink else Paper.tick
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier.heightIn(min=48.dp).clickable{onOpenExercise(lift.fig)}.padding(horizontal=4.dp),
-                contentAlignment=Alignment.Center
-            ){
-                Text("3D ›",style=Paper.caption.copy(fontSize=12.5.sp,fontWeight=FontWeight.SemiBold),color=Paper.positive)
+            if(liftVol>0L){
+                Text(
+                    "${kgText(liftVol)} kg",
+                    style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),
+                    color=if(doneLift)Paper.ink else Paper.tick
+                )
+                Spacer(Modifier.width(8.dp))
             }
+            Text("${lift.completed}/${lift.sets.size}",style=Paper.micro,color=Paper.muted)
+            Text(" ›",style=Paper.title,color=Paper.tick)
         }
-        Row(
-            Modifier.fillMaxWidth().padding(start=15.dp,bottom=8.dp),
-            verticalAlignment=Alignment.CenterVertically
-        ){
-            Text(e.en,style=Paper.caption.copy(fontFamily=Paper.latin,fontSize=12.5.sp),color=Paper.muted,
-                modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text("目标 ${lift.goal} 次 · ${lift.completed}/${lift.sets.size} 组",
-                style=Paper.micro,color=Paper.muted)
-        }
-        Column(
-            Modifier.fillMaxWidth().padding(start=15.dp).clip(Paper.corner).background(Paper.elevated)
-        ){
+        Column(Modifier.fillMaxWidth().padding(start=16.dp)){
             lift.sets.forEachIndexed{i,s->
-                if(i>0)Rule()
                 val num=(i+1).toString().padStart(2,'0')
-                val kgLabel=s.kg.ifBlank{"—"}
-                val repsLabel=s.reps.ifBlank{"—"}
+                val body=if(s.kg.isNotBlank() || s.reps.isNotBlank())"${s.kg.ifBlank{"—"}} × ${s.reps.ifBlank{"—"}}" else "—"
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=9.dp),
+                    Modifier.fillMaxWidth().padding(vertical=4.dp),
                     verticalAlignment=Alignment.CenterVertically
                 ){
-                    Text("#$num",style=Paper.micro,color=Paper.tick,modifier=Modifier.width(34.dp))
+                    Text(num,style=Paper.micro,color=Paper.tick,modifier=Modifier.width(28.dp))
                     Text(
-                        "$kgLabel kg × $repsLabel 次",
-                        style=Paper.number.copy(fontSize=13.sp),
+                        body,
+                        style=Paper.number.copy(fontSize=13.5.sp),
                         color=if(s.done)Paper.ink else Paper.muted,
                         modifier=Modifier.weight(1f)
                     )
-                    if(s.done && s.valid){
-                        Text("${kgText(s.grams)} kg",style=Paper.number.copy(fontSize=12.sp),color=Paper.muted)
-                        Spacer(Modifier.width(10.dp))
-                    }
                     Text(
-                        if(s.done)"✓" else "未打卡",
+                        if(s.done)"✓" else "—",
                         style=Paper.caption.copy(fontSize=12.sp,fontWeight=if(s.done)FontWeight.SemiBold else FontWeight.Normal),
                         color=if(s.done)Paper.positive else Paper.tick
                     )
                 }
             }
-        }
-        if(cue.isNotBlank()){
-            Row(
-                Modifier.fillMaxWidth().padding(start=15.dp,top=10.dp).height(IntrinsicSize.Min)
-                    .background(Paper.inset,Paper.corner)
-            ){
-                Box(Modifier.width(2.5.dp).fillMaxHeight().background(Paper.positive))
-                Text(
-                    "个人口令 · $cue",
-                    style=Paper.caption.copy(fontSize=12.5.sp,lineHeight=18.sp),
-                    color=Paper.ink,
-                    modifier=Modifier.padding(horizontal=10.dp,vertical=7.dp)
-                )
+            if(cue.isNotBlank()){
+                Row(
+                    Modifier.fillMaxWidth().padding(top=6.dp,bottom=4.dp).height(IntrinsicSize.Min)
+                ){
+                    Box(Modifier.width(2.5.dp).fillMaxHeight().background(Paper.positive))
+                    Text(
+                        cue,
+                        style=Paper.caption.copy(fontSize=12.5.sp,lineHeight=18.sp),
+                        color=Paper.muted,
+                        modifier=Modifier.padding(start=10.dp,top=2.dp,bottom=2.dp)
+                    )
+                }
             }
         }
     }

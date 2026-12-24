@@ -59,7 +59,17 @@ internal class Specimen(
     private val cameraId=em.create()
     private val camera=engine.createCamera(cameraId)
     private val scene=engine.createScene()
-    private val bounce=IndirectLight.Builder().irradiance(1,floatArrayOf(1f,.99f,.96f)).intensity(21000f).build(engine)
+    private val bounce=IndirectLight.Builder().irradiance(3,floatArrayOf(
+        0.96f,0.94f,0.90f,
+        0.26f,0.24f,0.20f,
+        0.14f,0.13f,0.11f,
+        -0.08f,-0.08f,-0.07f,
+        -0.02f,-0.02f,-0.02f,
+        0.04f,0.04f,0.03f,
+        -0.03f,-0.03f,-0.02f,
+        0.02f,0.02f,0.02f,
+        0.03f,0.025f,0.02f
+    )).intensity(21500f).build(engine)
     private val renderer=engine.createRenderer()
     private val view=engine.createView()
     private val ui=UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
@@ -95,17 +105,17 @@ internal class Specimen(
         renderer.clearOptions=Renderer.ClearOptions().apply { clear=true; clearColor=floatArrayOf(0f,0f,0f,0f) }
         camera.setExposure(16f,1f/125f,135f)
         // Filament evaluates one sun. Distant, broad fill and rim lights complete the three-point setup.
-        fun light(type:LightManager.Type,x:Float,y:Float,z:Float,power:Float) {
+        fun light(type:LightManager.Type,x:Float,y:Float,z:Float,power:Float,r:Float,g:Float,bColor:Float) {
             val id=em.create()
-            val b=LightManager.Builder(type).direction(-x,-y,-z).color(1f,.945f,.865f).intensity(power)
+            val b=LightManager.Builder(type).direction(-x,-y,-z).color(r,g,bColor).intensity(power)
             if(type==LightManager.Type.SPOT) b.position(x*70,y*70,z*70).falloff(240f).spotLightCone(.58f,1f)
             b.build(engine,id)
             lights.add(id)
             scene.addEntity(id)
         }
-        light(LightManager.Type.DIRECTIONAL,-.5f,.65f,1f,97000f)
-        light(LightManager.Type.SPOT,.7f,.35f,-1f,2.05e9f)
-        light(LightManager.Type.SPOT,.8f,-.35f,.7f,5.5e8f)
+        light(LightManager.Type.DIRECTIONAL,-.5f,.65f,1f,98000f,1.0f,.94f,.85f)
+        light(LightManager.Type.SPOT,.7f,.35f,-1f,2.15e9f,.90f,.94f,1.0f)
+        light(LightManager.Type.SPOT,.8f,-.35f,.7f,5.4e8f,1.0f,.96f,.90f)
         ui.isOpaque=false
         ui.renderCallback=this
         ui.attachTo(texture)

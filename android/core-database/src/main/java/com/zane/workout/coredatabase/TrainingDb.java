@@ -6,8 +6,14 @@ import java.util.List;
 import static com.zane.workout.coredatabase.TrainingDb.*;
 
 @Database(entities={WorkoutTemplate.class, WorkoutTemplateDay.class, ExerciseRecord.class, StretchRecord.class,
-        WorkoutSession.class, WorkoutExerciseItem.class, WorkoutSetLog.class, ExercisePersonalNote.class},version=1)
+        WorkoutSession.class, WorkoutExerciseItem.class, WorkoutSetLog.class, ExercisePersonalNote.class},version=2)
 public abstract class TrainingDb extends RoomDatabase {
+    public static final androidx.room.migration.Migration MIGRATION_1_2 =
+            new androidx.room.migration.Migration(1, 2) {
+                @Override public void migrate(@NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
+                    db.execSQL("ALTER TABLE WorkoutSession ADD COLUMN doneStretches TEXT NOT NULL DEFAULT ''");
+                }
+            };
     @Entity public static class WorkoutTemplate {
         @PrimaryKey @NonNull public String code="";
         public String name, source;
@@ -30,6 +36,7 @@ public abstract class TrainingDb extends RoomDatabase {
         public String template, title;
         public int ordinal;
         public long volumeGrams;
+        @NonNull public String doneStretches="";
     }
     @Entity(foreignKeys=@ForeignKey(entity=WorkoutSession.class,parentColumns="date",childColumns="date",
             onDelete=ForeignKey.CASCADE), indices=@Index("date"))

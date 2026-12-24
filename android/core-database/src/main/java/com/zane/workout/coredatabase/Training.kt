@@ -30,7 +30,7 @@ data class Lift(val fig:String,val goal:String="8-12",val sets:List<SetLine> = L
     val written get()=sets.any{it.kg.isNotEmpty() || it.reps.isNotEmpty()}
 }
 data class Session(val date:String,val template:String="",val ordinal:Int=0,val title:String="自由训练",
-                   val lifts:List<Lift> = emptyList()){
+                   val lifts:List<Lift> = emptyList(),val doneStretches:Set<String> = emptySet()){
     val volume get()=lifts.sumOf { it.sets.sumOf(SetLine::grams) }
     val count get()=lifts.sumOf(Lift::completed)
     fun change(next:Lift)=copy(lifts=lifts.map {if(it.id==next.id)next else it})
@@ -67,7 +67,8 @@ data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<Stri
                 items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal).put("sets",sets))
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
-                .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items))
+                .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items)
+                .put("doneStretches",JSONArray(day.doneStretches.sorted())))
         }
         return JSONObject().put("version",1).put("sessions",entries).put("notes",JSONObject(notes))
             .put("model",book.sex).put("favorites",JSONArray(book.favorites)).put("recent",JSONArray(book.recent())).toString(2)
@@ -78,7 +79,8 @@ class Training private constructor(private val context:Context,val db:TrainingDb
     companion object {
         @Volatile private var instance:Training?=null
         fun open(context:Context):Training=instance ?: synchronized(this) {
-            instance ?: create(context,Room.databaseBuilder(context.applicationContext,TrainingDb::class.java,"training.db").build())
+            instance ?: create(context,Room.databaseBuilder(context.applicationContext,TrainingDb::class.java,"training.db")
+                .addMigrations(TrainingDb.MIGRATION_1_2).build())
                 .also {instance=it}
         }
         fun create(context:Context,db:TrainingDb)=Training(context.applicationContext,db,loadCatalog(context.assets))
@@ -113,8 +115,12 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                             dao.day(WorkoutTemplateDay().apply{code=key;ordinal=i;json=d.toString()})
                     }
             }
-            // Mirror v0.2 notes, including edits committed just before process death.
-            for(fig in exercises.keys)dao.note(noteRow(fig,book.note(fig)))
+            // Migrate legacy v0.2 SharedPreferences notes only when Room has no note yet.
+            val existingNotes=dao.notes().associate{it.fig to it.cue}
+            for(fig in exercises.keys){
+                val legacy=book.note(fig)
+                if(existingNotes[fig].isNullOrBlank() && legacy.isNotBlank())dao.note(noteRow(fig,legacy))
+            }
         }
     }
     init {seed()}
@@ -138,7 +144,8 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         val logs=dao.logs().groupBy{it.itemId}
         val items=dao.items().groupBy{it.date}
         val sessions=dao.sessions().associate{ d->d.date to Session(d.date,d.template,d.ordinal,d.title,
-            items[d.date].orEmpty().map { i->Lift(i.fig,i.goal,logs.getValue(i.id).map{SetLine(it.weight,it.reps,it.done)},i.id) })}
+            items[d.date].orEmpty().map { i->Lift(i.fig,i.goal,logs.getValue(i.id).map{SetLine(it.weight,it.reps,it.done)},i.id) },
+            d.doneStretches.split(',').filter{it.isNotEmpty()}.toSet())}
         return Diary(LocalDate.now().toString(),sessions,dao.notes().filter{it.cue.isNotBlank()}.associate{it.fig to it.cue})
     }
     private val state=MutableStateFlow(restore())
@@ -157,9 +164,19 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         queue{persist(day)}
     }
     @Synchronized fun note(fig:String,text:String){
+        val cleaned=text.trim()
         val d=state.value
-        state.value=d.copy(notes=if(text.isBlank())d.notes-fig else d.notes+(fig to text))
-        queue{dao.note(noteRow(fig,text))}
+        state.value=d.copy(notes=if(cleaned.isBlank())d.notes-fig else d.notes+(fig to cleaned))
+        if(cleaned.isBlank())book.clearNote(fig) else if(!redFlag(cleaned))book.save(fig,cleaned)
+        queue{dao.note(noteRow(fig,cleaned))}
+    }
+    @Synchronized fun toggleStretch(date:String,stretchId:String){
+        val old=state.value
+        val cur=old.days[date] ?: Session(date)
+        val nextDone=if(stretchId in cur.doneStretches)cur.doneStretches-stretchId else cur.doneStretches+stretchId
+        val next=cur.copy(doneStretches=nextDone)
+        state.value=old.copy(days=old.days+(date to next))
+        queue{persist(next)}
     }
     fun awaitWrites(){writer.submit{}.get()}
     fun closeForTest(){awaitWrites();writer.shutdown();db.close()}
@@ -168,6 +185,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             // REPLACE cascades to this date's old items. No other date is touched.
             dao.session(WorkoutSession().apply{
                 date=day.date;title=day.title;template=day.template;ordinal=day.ordinal;volumeGrams=day.volume
+                doneStretches=day.doneStretches.sorted().joinToString(",")
             })
             day.lifts.forEachIndexed { index,lift->
                 dao.item(WorkoutExerciseItem().apply{
@@ -208,7 +226,8 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                 items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal).put("sets",sets))
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
-                .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items))
+                .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items)
+                .put("doneStretches",JSONArray(day.doneStretches.sorted())))
         }
         val noteItems=JSONArray()
         current.notes.forEach{(fig,cue)->noteItems.put(JSONObject().put("fig",fig).put("cue",cue))}
@@ -235,8 +254,15 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                 add(Lift(fig,item.optString("goal").ifBlank{"8-12"},parsedSets,id))
             }
         }
+        val stretchesArr=o.optJSONArray("doneStretches") ?: JSONArray()
+        val doneStretches=buildSet {
+            for(i in 0 until stretchesArr.length()){
+                val sid=stretchesArr.optString(i).trim()
+                if(sid.isNotEmpty())add(sid)
+            }
+        }
         return Session(date,o.optString("template"),o.optInt("dayIndex",0),
-            o.optString("title").ifBlank{"自由训练"},lifts)
+            o.optString("title").ifBlank{"自由训练"},lifts,doneStretches)
     }
     @Synchronized fun mergeRemote(sessions:List<Session>,notesMap:Map<String,String>):Int {
         val old=state.value
@@ -246,7 +272,9 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         val nextNotes=old.notes.toMutableMap()
         notesMap.forEach{(fig,cue)->
             if(fig in exercises){
-                if(cue.isBlank())nextNotes.remove(fig) else nextNotes[fig]=cue
+                val cleaned=cue.trim()
+                if(cleaned.isBlank()){nextNotes.remove(fig);book.clearNote(fig)}
+                else {nextNotes[fig]=cleaned;if(!redFlag(cleaned))book.save(fig,cleaned)}
             }
         }
         state.value=old.copy(days=nextDays,notes=nextNotes)
@@ -278,6 +306,15 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                 val fig=item.optString("fig")
                 if(fig in exercises)parsedNotes[fig]=item.optString("cue")
             }
+        }
+        root.optString("model").takeIf{it=="Male"||it=="Female"}?.let{book.sex=it}
+        root.optJSONArray("favorites")?.let{arr->
+            val favs=buildSet { for(i in 0 until arr.length())arr.optString(i).takeIf{it in exercises}?.let(::add) }
+            book.favorites=favs
+        }
+        root.optJSONArray("recent")?.let{arr->
+            val rec=buildList { for(i in 0 until arr.length())arr.optString(i).takeIf{it in exercises}?.let(::add) }
+            if(rec.isNotEmpty())book.setRecent(rec)
         }
         return mergeRemote(parsedSessions,parsedNotes)
     }

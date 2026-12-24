@@ -57,7 +57,6 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
     var undo by remember{mutableStateOf("")}
     val scroll=rememberScrollState()
     fun edit(value:String){
-        if(redFlag(value))alert=true
         if(follow)feedback=value.take(500) else note=value.take(500)
     }
     val speech=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ r->
@@ -105,14 +104,12 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                 OutlineAction("误触 · 返回重选"){
                     alert=false
                     tags=tags.filterNot(::redFlag)
-                    if(redFlag(note))note=""
-                    if(redFlag(feedback))feedback=""
                 }
             }
             return@Column
         }
         if(stage && !follow){
-            Box(Modifier.fillMaxWidth().fillMaxHeight(.32f).clipToBounds()){
+            Box(Modifier.fillMaxWidth().fillMaxHeight(.29f).clipToBounds()){
                 AnatomyStage(display,sex,nodes,if(result==null)point else marked,compare,false,reset,flip,true,0f,
                     onPick={id->if(!busy){
                         if(result==null)point=if(point==id)null else id
@@ -120,8 +117,8 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                     }},onAnimation={},overlay={},preview={Text("载入 3D",style=Paper.caption,color=Paper.muted)})
                 if(compare){
                     Row(Modifier.align(Alignment.TopStart).padding(8.dp)
-                        .background(Paper.elevated.copy(alpha=.88f),Paper.corner)
-                        .border(1.dp,Paper.rule,Paper.corner).padding(horizontal=8.dp,vertical=4.dp),
+                        .background(Paper.canvas.copy(alpha=.76f),Paper.corner)
+                        .padding(horizontal=8.dp,vertical=4.dp),
                         horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Box(Modifier.size(6.dp).background(Paper.positive))
@@ -134,27 +131,17 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                             Text("对照",style=Paper.caption.copy(fontSize=11.sp),color=Paper.ink)
                         }
                     }
-                } else {
-                    Box(Modifier.align(Alignment.TopStart).padding(6.dp).heightIn(min=40.dp).clickable{flip++},
-                        contentAlignment=Alignment.Center){
-                        Box(Modifier.height(28.dp).clip(Paper.corner).background(Paper.elevated.copy(alpha=.88f))
-                            .border(1.dp,Paper.rule,Paper.corner).padding(horizontal=9.dp),contentAlignment=Alignment.Center){
+                }
+                Row(Modifier.align(Alignment.TopEnd).padding(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Box(Modifier.heightIn(min=44.dp).clickable{flip++},contentAlignment=Alignment.Center){
+                        Box(Modifier.height(30.dp).clip(Paper.corner).background(Paper.elevated.copy(alpha=.90f))
+                            .border(1.dp,Paper.rule,Paper.corner).padding(horizontal=10.dp),contentAlignment=Alignment.Center){
                             Text("转面",style=Paper.caption,color=Paper.ink)
                         }
                     }
-                }
-                Row(Modifier.align(Alignment.TopEnd).padding(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    if(compare){
-                        Box(Modifier.heightIn(min=40.dp).clickable{flip++},contentAlignment=Alignment.Center){
-                            Box(Modifier.height(28.dp).clip(Paper.corner).background(Paper.elevated.copy(alpha=.88f))
-                                .border(1.dp,Paper.rule,Paper.corner).padding(horizontal=9.dp),contentAlignment=Alignment.Center){
-                                Text("转面",style=Paper.caption,color=Paper.ink)
-                            }
-                        }
-                    }
-                    Box(Modifier.heightIn(min=40.dp).clickable{marked=null;reset++},contentAlignment=Alignment.Center){
-                        Box(Modifier.height(28.dp).clip(Paper.corner).background(Paper.elevated.copy(alpha=.88f))
-                            .border(1.dp,Paper.rule,Paper.corner).padding(horizontal=9.dp),contentAlignment=Alignment.Center){
+                    Box(Modifier.heightIn(min=44.dp).clickable{marked=null;reset++},contentAlignment=Alignment.Center){
+                        Box(Modifier.height(30.dp).clip(Paper.corner).background(Paper.elevated.copy(alpha=.90f))
+                            .border(1.dp,Paper.rule,Paper.corner).padding(horizontal=10.dp),contentAlignment=Alignment.Center){
                             Text("复位",style=Paper.caption,color=Paper.ink)
                         }
                     }
@@ -188,8 +175,8 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                                 if(cIdx>0)Box(Modifier.width(1.dp).fillMaxHeight().background(Paper.rule))
                                                 val chosen=tag in tags
                                                 val warn=redFlag(tag)
-                                                Box(Modifier.weight(1f).heightIn(min=56.dp)
-                                                    .background(when{chosen && warn->Paper.warnFill; chosen->Paper.action; else->Paper.elevated})
+                                                Box(Modifier.weight(1f).heightIn(min=52.dp)
+                                                    .background(when{warn->Paper.warnFill; chosen->Paper.action; else->Paper.elevated})
                                                     .clickable{
                                                         if(!busy) {
                                                             if(warn)alert=true
@@ -211,25 +198,49 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                     }
                                 }
                                 val selected=point
-                                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(Paper.corner)
-                                    .background(Paper.elevated)
-                                    .border(1.dp,if(stage || selected!=null)Paper.strong else Paper.rule,Paper.corner)
-                                    .clickable{stage=!stage}
-                                    .padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Box(Modifier.size(7.dp).background(if(selected!=null)Paper.warning else Paper.positive))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(selected?.let{nodes.getValue(it).zh} ?: "在 3D 模型上标出部位",
-                                        style=Paper.label,color=if(selected!=null)Paper.warning else Paper.ink,
-                                        modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    if(selected!=null){
-                                        QuietAction("清除 ×",color=Paper.muted,align=Alignment.CenterEnd){if(!busy)point=null}
-                                    } else {
-                                        Text(if(stage)"收起" else "展开 ›",style=Paper.caption.copy(fontSize=13.sp),color=Paper.muted)
+                                val plateRes=LocalPlate.current(e.fig)
+                                if(stage){
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                        Box(Modifier.size(7.dp).background(if(selected!=null)Paper.warning else Paper.positive))
+                                        Spacer(Modifier.width(8.dp))
+                                        if(selected!=null){
+                                            Text(nodes.getValue(selected).zh,style=Paper.label,color=Paper.warning,
+                                                modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                            QuietAction("清除 ×",color=Paper.muted,align=Alignment.CenterEnd){if(!busy)point=null}
+                                        } else {
+                                            Text("点模型标出",style=Paper.caption,color=Paper.muted)
+                                            Spacer(Modifier.width(8.dp))
+                                            QuietAction("定位"+nodes.summary(binding.compensation).substringBefore(" · "),
+                                                color=Paper.brass,modifier=Modifier.weight(1f)){
+                                                if(!busy){point=binding.compensation.first();reset++}
+                                            }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        QuietAction("收起 3D",color=Paper.muted,align=Alignment.CenterEnd){stage=false}
                                     }
-                                }
-                                if(stage && selected==null){
-                                    QuietAction("快速定位 · "+nodes.summary(binding.compensation),color=Paper.brass){
-                                        if(!busy){point=binding.compensation.first();reset++}
+                                } else {
+                                    Box(Modifier.fillMaxWidth().height(184.dp).clip(Paper.card)
+                                        .graphPaper().border(1.dp,Paper.rule,Paper.card)
+                                        .clickable{stage=true},contentAlignment=Alignment.Center){
+                                        if(plateRes!=0){
+                                            androidx.compose.foundation.Image(
+                                                androidx.compose.ui.res.painterResource(plateRes),
+                                                null,
+                                                Modifier.fillMaxHeight().padding(vertical=6.dp),
+                                                contentScale=androidx.compose.ui.layout.ContentScale.Fit
+                                            )
+                                        }
+                                        Row(Modifier.align(Alignment.BottomCenter).padding(bottom=10.dp)
+                                            .clip(Paper.corner).background(Paper.elevated.copy(alpha=.94f))
+                                            .border(1.dp,Paper.strong,Paper.corner)
+                                            .padding(horizontal=12.dp,vertical=6.dp),
+                                            verticalAlignment=Alignment.CenterVertically){
+                                            Box(Modifier.size(6.dp).background(if(selected!=null)Paper.warning else Paper.positive))
+                                            Spacer(Modifier.width(7.dp))
+                                            Text(selected?.let{nodes.getValue(it).zh+" · 调整"} ?: "在 3D 模型上标出部位",
+                                                style=Paper.caption.copy(fontSize=12.5.sp,fontWeight=FontWeight.SemiBold),
+                                                color=if(selected!=null)Paper.warning else Paper.ink)
+                                        }
                                     }
                                 }
                             }
@@ -297,14 +308,22 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                 }
                             } else {
                                 Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(Paper.corner)
-                                    .background(Paper.elevated).border(1.dp,Paper.rule,Paper.corner)
-                                    .clickable{marked=binding.prime.first();reset++;stage=true}
-                                    .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Box(Modifier.size(6.dp).background(Paper.positive))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(nodes.summary(binding.prime)+" ›",style=Paper.label,color=Paper.ink,modifier=Modifier.weight(1f))
-                                    Text("＋ 标出代偿",style=Paper.caption,color=Paper.muted,
-                                        modifier=Modifier.clickable{marked=binding.compensation.first();reset++;stage=true})
+                                    .background(Paper.elevated).border(1.dp,Paper.rule,Paper.corner),
+                                    verticalAlignment=Alignment.CenterVertically){
+                                    Row(Modifier.weight(1f).heightIn(min=48.dp)
+                                        .clickable{marked=binding.prime.first();reset++;stage=true}
+                                        .padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Box(Modifier.size(6.dp).background(Paper.positive))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(nodes.summary(binding.prime),style=Paper.label,color=Paper.ink,
+                                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    }
+                                    VerticalRule(24.dp)
+                                    Box(Modifier.heightIn(min=48.dp)
+                                        .clickable{marked=binding.compensation.first();reset++;stage=true}
+                                        .padding(horizontal=12.dp),contentAlignment=Alignment.Center){
+                                        Text("＋ 标出代偿",style=Paper.caption,color=Paper.muted)
+                                    }
                                 }
                             }
                             Rule()
@@ -336,11 +355,14 @@ import com.zane.workout.coreanatomy3d.AnatomyStage
                                 QuietAction("返回上轮",align=Alignment.Center,modifier=Modifier.fillMaxWidth()){if(!busy)follow=false}
                             } else {
                                 val openCoach=LocalCoach.current
-                                OutlineAction("仅查本机教材",modifier=Modifier.fillMaxWidth(),fillWidth=true){
-                                    if(!busy){answer=offline(e,sex,point,"本机",tags);marked=null;reset++;stage=true;scrollToTop(scope,scroll)}
-                                }
-                                QuietAction("跨全书自由提问 ›",color=Paper.muted,align=Alignment.Center,modifier=Modifier.fillMaxWidth()){
-                                    if(!busy)openCoach("ask:"+e.zh)
+                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                    QuietAction("仅查本机教材",color=Paper.ink,align=Alignment.Center,modifier=Modifier.weight(1f)){
+                                        if(!busy){answer=offline(e,sex,point,"本机",tags);marked=null;reset++;stage=true;scrollToTop(scope,scroll)}
+                                    }
+                                    VerticalRule(16.dp)
+                                    QuietAction("跨全书自由提问 ›",color=Paper.muted,align=Alignment.Center,modifier=Modifier.weight(1f)){
+                                        if(!busy)openCoach("ask:"+e.zh)
+                                    }
                                 }
                             }
                         } else {

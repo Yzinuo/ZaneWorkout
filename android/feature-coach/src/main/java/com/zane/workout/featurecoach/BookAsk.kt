@@ -3,6 +3,7 @@ package com.zane.workout.featurecoach
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -10,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,7 +54,7 @@ import kotlinx.coroutines.launch
             val res=try {
                 Result.success(Config.read(ctx).askRag(text,exerciseName,includeHistory))
             } catch(x:CancellationException){ throw x }
-            catch(_:SecurityException){ Result.failure(Exception("请前往「我的 → AI 后端服务」检查服务令牌")) }
+            catch(_:SecurityException){ Result.failure(Exception("请前往「我的 → 设置 → AI 与云端服务」检查服务令牌")) }
             catch(e:Exception){ Result.failure(Exception("未能连接云端 RAG 服务，请检查网络或服务地址")) }
             busy=false
             res.onSuccess {
@@ -66,19 +68,21 @@ import kotlinx.coroutines.launch
     }
 
     Column(Modifier.fillMaxSize().background(Paper.canvas).imePadding()){
-        TopBar("全书问答",if(exerciseName.isNotBlank())exerciseName else "全书教材检索",back)
+        TopBar("全书问答",exerciseName,back)
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal=Paper.gutter,vertical=14.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)){
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 BasicTextField(
                     value=query,
                     onValueChange={query=it.take(600);errorMsg=""},
+                    cursorBrush=SolidColor(Paper.action),
                     modifier=Modifier.fillMaxWidth().heightIn(min=84.dp)
                         .background(Paper.inset,Paper.corner)
                         .border(1.dp,Paper.rule,Paper.corner)
                         .padding(12.dp),
                     textStyle=Paper.label.copy(color=Paper.ink,fontSize=15.sp,lineHeight=22.sp),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
+                    keyboardActions=KeyboardActions(onDone={submit()}),
                     decorationBox={inner->
                         Box(contentAlignment=Alignment.TopStart){
                             if(query.isEmpty())Text("输入训练、解剖或营养问题…",style=Paper.label,color=Paper.muted)
@@ -89,7 +93,7 @@ import kotlinx.coroutines.launch
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Chip(
-                        text=if(includeHistory)"✓ 结合近 28 天" else "结合近 28 天",
+                        text=if(includeHistory)"✓ 结合近 28 天训练" else "结合近 28 天训练",
                         selected=includeHistory,
                         accent=Paper.action,
                         outline=Paper.strong,
@@ -123,8 +127,7 @@ import kotlinx.coroutines.launch
                         Text(res.safetyAlert,style=Paper.label.copy(lineHeight=22.sp),color=Color(0xFFFBF8F3))
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Text("解答",style=Paper.caption,color=Paper.brass,modifier=Modifier.weight(1f))
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){
                         val badge=when(res.mode){
                             "model"->"DeepSeek · 全书 RAG"
                             "fallback"->"回退 · 本地检索"
@@ -167,7 +170,7 @@ import kotlinx.coroutines.launch
                                             style=Paper.label,color=Paper.ink,modifier=Modifier.weight(1f),
                                             maxLines=1,overflow=TextOverflow.Ellipsis)
                                         Spacer(Modifier.width(8.dp))
-                                        Text(if(open)"收起" else cit.locator,style=Paper.micro,color=Paper.brass)
+                                        Text(if(open)"收起 ▴" else "${cit.locator} ▾",style=Paper.micro,color=Paper.brass)
                                     }
                                     if(cit.section.isNotBlank()){
                                         Text(cit.section,style=Paper.caption,color=Paper.muted,

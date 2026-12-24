@@ -67,15 +67,21 @@ internal val plates=intArrayOf(
     R.drawable.plate_039,
     R.drawable.plate_040
 )
-internal fun Exercise.plate()=plates[fig.takeLast(3).toInt()-1]
+fun exercisePlateRes(fig:String):Int = plates[(fig.takeLast(3).toIntOrNull() ?: 1).coerceIn(1,plates.size)-1]
+internal fun Exercise.plate()=exercisePlateRes(fig)
 
 @Composable internal fun SafetyNotice(){
     Text(STOP,Modifier.fillMaxWidth().background(Paper.warnFill).padding(14.dp),style=Paper.label,color=Paper.warning)
 }
 
-@Composable fun Atlas(catalog:Catalog,add:(Exercise)->Unit,noted:(String,String)->Unit,fullscreen:(Boolean)->Unit) {
-    val ctx=LocalContext.current
-    val book=remember { Notebook(ctx) }
+@Composable fun Atlas(
+    catalog:Catalog,
+    book:Notebook,
+    notes:Map<String,String> = emptyMap(),
+    add:(Exercise)->Unit,
+    noted:(String,String)->Unit,
+    fullscreen:(Boolean)->Unit
+) {
     val index=remember(catalog){AtlasIndex(catalog)}
     var current by rememberSaveable { mutableStateOf<String?>(null) }
     var initialCue by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -84,6 +90,12 @@ internal fun Exercise.plate()=plates[fig.takeLast(3).toInt()-1]
     var sex by remember { mutableStateOf(book.sex) }
     var favorites by remember {mutableStateOf(book.favorites)}
     var recent by remember {mutableStateOf(book.recent())}
+    LaunchedEffect(Unit){
+        sex=book.sex
+        favorites=book.favorites
+        recent=book.recent()
+    }
+    val openCoach=LocalCoach.current
     val scroll=rememberLazyListState()
     val filterScroll=rememberScrollState()
     val focus=LocalFocusManager.current
@@ -109,7 +121,8 @@ internal fun Exercise.plate()=plates[fig.takeLast(3).toInt()-1]
             },switch={
                 sex=if(sex=="Male") "Female" else "Male"
                 book.sex=sex
-            },back={current=null},add={current=null;fullscreen(false);add(item)},noted=noted)
+            },back={current=null},add={current=null;fullscreen(false);add(item)},noted=noted,
+            savedNote=notes[item.fig] ?: book.note(item.fig))
         return
     }
     val all=remember(query,region){
@@ -130,6 +143,7 @@ internal fun Exercise.plate()=plates[fig.takeLast(3).toInt()-1]
         Row(Modifier.fillMaxWidth().padding(horizontal=Paper.gutter,vertical=10.dp).padding(top=4.dp),
             verticalAlignment=Alignment.CenterVertically) {
             Text("动作解剖库",style=Paper.display,modifier=Modifier.weight(1f))
+            OutlineAction("问全书"){openCoach("ask")}
         }
         Row(Modifier.fillMaxWidth().padding(horizontal=Paper.gutter).clip(Paper.corner)
             .background(Paper.inset).border(1.dp,Paper.rule,Paper.corner).heightIn(min=48.dp),
@@ -226,33 +240,27 @@ internal fun Exercise.plate()=plates[fig.takeLast(3).toInt()-1]
     val prime=nodes.summary(e.roles.getValue("Male").prime)
     val sub=hit.cue?.let { e.guides[it].label+" · "+e.joint }
         ?: if(hit.kind in listOf(Match.ASSIST,Match.STABLE,Match.RISK)) hit.kind.label+" · "+prime else prime
-    Row(Modifier.fillMaxWidth().clickable(onClick=onOpen).padding(vertical=12.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick=onOpen).padding(vertical=10.dp),
         verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.size(74.dp).clip(Paper.corner).background(Paper.stageCenter)
-            .border(1.dp,Paper.rule,Paper.corner),contentAlignment=Alignment.Center){
-            Image(painterResource(e.plate()),null,Modifier.fillMaxSize())
+        val darkDim=remember{
+            ColorFilter.colorMatrix(ColorMatrix().apply{
+                setToScale(0.76f,0.73f,0.70f,1f)
+            })
+        }
+        Box(Modifier.size(74.dp).clip(Paper.corner),
+            contentAlignment=Alignment.Center){
+            Image(painterResource(e.plate()),null,Modifier.fillMaxSize(),
+                contentScale=androidx.compose.ui.layout.ContentScale.Fit,
+                colorFilter=if(Paper.dark)darkDim else null)
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(e.zh,style=Paper.title.copy(fontSize=18.sp),modifier=Modifier.weight(1f),
-                    maxLines=1,overflow=TextOverflow.Ellipsis)
-                Spacer(Modifier.width(8.dp))
-                Text(e.fig.removePrefix("FIG."),style=Paper.micro,color=Paper.tertiary)
-            }
+            Text(e.zh,style=Paper.title.copy(fontSize=18.sp),maxLines=1,overflow=TextOverflow.Ellipsis)
             Row(Modifier.padding(top=4.dp),verticalAlignment=Alignment.CenterVertically){
                 Text(sub,style=Paper.caption.copy(fontSize=13.sp),
                     color=if(hit.kind==Match.RISK)Paper.warning else Paper.muted,
                     maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
                 Text(" · ${e.equipment}",style=Paper.caption.copy(fontSize=12.5.sp),color=Paper.tertiary,maxLines=1)
-                if(e.motion!=null){
-                    Spacer(Modifier.width(6.dp))
-                    Canvas(Modifier.size(7.dp)){
-                        drawPath(Path().apply {
-                            moveTo(0f,0f);lineTo(size.width,size.height*.5f);lineTo(0f,size.height);close()
-                        },color=Paper.brass)
-                    }
-                }
             }
         }
         Spacer(Modifier.width(10.dp))

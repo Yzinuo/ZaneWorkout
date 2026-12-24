@@ -59,8 +59,8 @@ private val VesaliusLight = VesaliusPalette(
     primeInk = Color(0xFF922B22),
     assist = Color(0xFFC07A28),
     assistInk = Color(0xFF845011),
-    steady = Color(0xFF1D494E),
-    steadyInk = Color(0xFF1D494E),
+    steady = Color(0xFF3A6E72),
+    steadyInk = Color(0xFF235A5E),
     action = Color(0xFF1B1916),
     onAction = Color(0xFFFBF8F3),
     brass = Color(0xFF805D24),
@@ -68,7 +68,7 @@ private val VesaliusLight = VesaliusPalette(
     warning = Color(0xFFB03A2D),
     warnFill = Color(0xFFF4E6E3),
     tint = Color(0xFFE7ECE7),
-    body = Color(0xFFC9BEA9),
+    body = Color(0xFFD4CAB6),
     bone = Color(0xFF665B4C),
     stageCenter = Color(0xFFEAE4D8),
     stageEdge = Color(0xFFD2C9B7),
@@ -172,6 +172,8 @@ object Paper {
         fontSize=13.sp,lineHeight=18.sp,letterSpacing=0.02.em)
     val caption = TextStyle(fontFamily=sans,fontWeight=FontWeight.Normal,fontSize=12.sp,lineHeight=16.sp)
 }
+val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
+
 @Composable fun VesaliusTheme(content:@Composable ()->Unit) {
     val scheme = if(Paper.dark) darkColorScheme(
         primary=Paper.action,onPrimary=Paper.onAction,background=Paper.canvas,
@@ -206,11 +208,13 @@ object Paper {
 
 @Composable fun OutlineAction(
     text:String, selected:Boolean=false, modifier:Modifier=Modifier,
-    activeColor:Color=Paper.action, minWidth:Dp=0.dp, fillWidth:Boolean=false, onClick:()->Unit
+    activeColor:Color=Paper.action, minWidth:Dp=0.dp, fillWidth:Boolean=false,
+    visualHeight:Dp?=null, onClick:()->Unit
 ) {
     val selectedFg = if(activeColor==Paper.action) Paper.onAction else Color(0xFFFBF8F3)
+    val boxHeight = visualHeight ?: if(fillWidth) 42.dp else 34.dp
     Box(modifier.heightIn(min=48.dp).clickable(onClick=onClick), contentAlignment=Alignment.Center) {
-        Box((if(fillWidth) Modifier.fillMaxWidth().height(42.dp) else Modifier.widthIn(min=minWidth).height(34.dp))
+        Box((if(fillWidth) Modifier.fillMaxWidth().height(boxHeight) else Modifier.widthIn(min=minWidth).height(boxHeight))
             .clip(Paper.corner)
             .background(if(selected) activeColor else Paper.elevated)
             .border(1.dp, if(selected) activeColor else Paper.strong, Paper.corner)
