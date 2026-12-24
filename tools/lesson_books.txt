@@ -1,0 +1,15 @@
+hold|运动生理学 第7版|75|等长收缩(isometric muscle contraction)|收缩原理|肌肉出力时，关节角度可以几乎不变。书中举例，弯着手肘托住重物，手臂不动也在用力。
+return|运动生理学 第7版|75|离心收缩(eccentric contraction)|回程原理|肌肉在受力拉长时仍能出力，这叫离心收缩。书中用手持重物、慢慢伸直手肘来说明。
+bench|运动生理学 第7版|305|卧推时将杠铃由胸部推至完全伸展的位置|书中举例 · 卧推|书中用卧推解释初练时的进步。学会协调发力，把杠从胸前推起来，本身就能让成绩提高。
+load|Physiology of Sport and Exercise 7th ed|516|repetitions of a bench press before reaching fatigue|书中举例 · 卧推|书中的练习者先在同一重量下多做几次，之后增加杠重，能做的次数暂时减少。这是逐步增加负荷的一种方法。
+machine|Physiology of Sport and Exercise 7th ed|522|Machines help stabilize the body, especially for novice lifters|器械原理|器械能提供一部分身体支撑，帮助初学者把注意力放在要练的动作上。自由重量还需要自己控制平衡和轨迹。
+control|Physiology of Sport and Exercise 7th ed|522|The lifter must both balance and stabilize the weight|自由重量原理|用杠铃、哑铃时，除了带动重量，还要稳住它。负责支撑和平衡的肌肉也会出力。
+curl|Physiology of Sport and Exercise 7th ed|522|Individuals performing the two-arm curl tend to greatly reduce their range|书中举例 · 双臂弯举|书中观察到，弯举累了以后，人容易只做中间一小段，避开较难发力的角度。
+curlAngle|Physiology of Sport and Exercise 7th ed|520|strength varies throughout the range of motion in a two-arm curl|书中举例 · 双臂弯举|图 9.2 用双臂弯举说明，同样的重量，在不同肘角下，屈肘肌能发出的最大力量不同。
+squat|Physiology of Sport and Exercise 7th ed|525|deep squat position (eccentric contraction)|书中举例 · 下蹲阶段|在跳箱示例中，书把从站立到下蹲这一段列为伸膝肌受力拉长的阶段。这里只借用下蹲原理。
+ankle|Physiology of Sport and Exercise 7th ed|320|the gastrocnemius (ankle extensor), and the soleus (another ankle extensor)|小腿肌肉功能|教材在讨论跑步时指出，腓肠肌和比目鱼肌都能在踝关节发力，做出脚尖向下的动作。
+both|Physiology of Sport and Exercise 7th ed|518|both concentric (muscle shortening) and eccentric (muscle lengthening) actions|抗阻训练原理|一次抗阻练习可同时训练肌肉用力缩短和受力拉长这两个阶段，回去的那一半也值得练。
+angle|Physiology of Sport and Exercise 7th ed|135|muscle length, and therefore joint angle|发力角度原理|关节所处的角度会影响肌肉长度，从而影响它能发出的力量。同一动作的不同位置，难度可以不同。
+frame|Exercise Physiology - Nutrition, Energy, and Human Performance 9th ed|1514|the core represents a four-sided muscular frame|躯干肌肉功能|书里把腹部、脊柱旁、臀部、膈肌和盆底等肌群放在一起讲。腹肌只是帮助躯干稳定的其中一部分。
+steady|Physiology of Sport and Exercise 7th ed|526|proximal stability for distal mobility|躯干稳定原理|书中用投球解释，靠近身体中心的部分稳得住，四肢就有支点可以活动。
+press|Exercise Physiology - Nutrition, Energy, and Human Performance 9th ed|1120|leg press assesses maximum strength for the lower body|书中举例 · 腿举测试|书里用腿举评估下肢力量，强调以动作规范为前提。这里借用判断标准，新手无需测试最大重量。

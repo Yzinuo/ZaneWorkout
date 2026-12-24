@@ -24,6 +24,34 @@ verify('Animated/Motion/Actions.csv')
 anatomy=load('anatomy_nodes.json')
 exercises=load('exercises_v1.json')
 reviewed=load('book_cues.json')
+lessons=load('lessons.json')
+joints=load('joint_muscles.json')['entries']
+assert set(lessons)==set(reviewed)
+for e in exercises:
+    lesson=lessons[e['fig']]
+    assert lesson['name']==e['zh'] and all(lesson.values()) and lesson['question'].endswith('？')
+    for key in ('cycle','check','mistake'):
+        assert len(lesson[key])>=10
+    steps=lesson['steps']
+    assert 3 <= len(steps) <= 8 and len(lesson['faults']) >= 2
+    assert all(set(s)=={'title','body'} and 0<len(s['body'])<=48 for s in steps)
+    for fault in lesson['faults']:
+        proof=fault['proof']
+        row=joints[proof['key']]
+        assert proof['page']==row['page'] and proof['excerpt']==' '.join([row['joint'],row['direction'],*row['muscles']])
+        assert all(fault[k] for k in ('label','why','cue','check'))
+        for sex, data in anatomy['nodes'].items():
+            for name in fault['muscles']:
+                ids={int(key) for key,node in data.items() if node['zh']==name}
+                assert ids and ids.isdisjoint(e['roles'][sex]['prime']), (sex,lesson['name'],name)
+    for key in ('reading','progression'):
+        ref=lesson[key]
+        assert ref['source'].endswith('.pdf') and all(ref.values())
+        assert ref['locator'].startswith('PDF 页 ') and len(ref['anchor'])>=8
+    for sex in ('Male','Female'):
+        data=(assets/'warmup'/sex/(e['fig']+'.webp')).read_bytes()
+        assert data[:4]==b'RIFF' and data[8:12]==b'WEBP' and len(data)>1000
+print(len(lessons),'lessons /',sum(len(l['steps']) for l in lessons.values()),'steps / 80 warm-up plates OK')
 assert len(reviewed)==40
 for e in exercises:
     entry=reviewed[e['fig']]
@@ -33,7 +61,6 @@ cameras=load('cameras.json')
 audit=json.loads((out/'visibility.json').read_text(encoding='utf8'))
 views={(v['sex'],v['fig'],v['mode']):v for v in audit}
 assert len(views)==len(audit)==160
-joints=load('joint_muscles.json')['entries']
 assert len(exercises)==40 and len(joints)==75 and len(anatomy['motions'])==556
 for sex,count in [('Male',628),('Female',624)]:
     verify(f'CompleteAnatomy/{sex}/Index.csv')

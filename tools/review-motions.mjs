@@ -4,7 +4,7 @@ import {ALL_EXTENSIONS} from '@gltf-transform/extensions'
 import codec from 'draco3dgltf'
 import {mat4} from 'gl-matrix'
 import {fileURLToPath} from 'node:url'
-import {readFile} from 'node:fs/promises'
+import {readFile,mkdir} from 'node:fs/promises'
 import sharp from 'sharp'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const sex=process.argv[2]??'Male'
@@ -12,7 +12,8 @@ const io=new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'
 const roots=await Promise.all(['Muscles','Skeleton'].map(async name=>(await io.read('output/playback/'+sex+'/'+name+'.glb')).getRoot()))
 const cams=JSON.parse(await readFile('output/rig/motions.json'))
 const exercises=JSON.parse(await readFile('output/exercises_v1.json'))
-const w=236,h=196
+const warmup=process.argv.includes('--warmup')
+const w=warmup?400:236,h=warmup?332:196
 function draw(e,peak){
  const {x,y,z,yaw,pitch,size,prop}=cams[e.fig]
  const Y=yaw*Math.PI/180,P=pitch*Math.PI/180
@@ -78,7 +79,15 @@ function draw(e,peak){
  }
  return img
 }
-for(let k=0;k<40;k+=10){
+if(warmup){
+ const dir='../android/app/src/main/assets/warmup/'+sex
+ await mkdir(dir,{recursive:true})
+ for(const e of exercises){
+   const tiles=[0,1].map(peak=>({input:draw(e,peak),raw:{width:w,height:h,channels:3},left:peak*w,top:0}))
+   await sharp({create:{width:2*w,height:h,channels:3,background:'#f3efe6'}})
+     .composite(tiles).webp({quality:88}).toFile(dir+'/'+e.fig+'.webp')
+ }
+}else for(let k=0;k<40;k+=10){
  const tiles=[]
  for(let i=0;i<10;i++)for(const peak of [0,1]){
    const e=exercises[k+i],left=(i%2*2+peak)*w,top=Math.floor(i/2)*h
