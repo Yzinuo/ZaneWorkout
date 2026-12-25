@@ -72,6 +72,7 @@ public abstract class TrainingDb extends RoomDatabase {
         void deleteDay(String code, int ordinal);
         @androidx.room.Upsert void exercise(ExerciseRecord e);
         @Insert(onConflict=OnConflictStrategy.REPLACE) void stretch(StretchRecord s);
+        @Query("DELETE FROM StretchRecord") void clearStretches();
         @Insert(onConflict=OnConflictStrategy.REPLACE) void note(ExercisePersonalNote n);
         @Insert(onConflict=OnConflictStrategy.REPLACE) void session(WorkoutSession s);
         @Insert void item(WorkoutExerciseItem i);

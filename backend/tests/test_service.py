@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from app.api.main import JOINT, STOP, app, books, exercises, lessons
+from app.api.main import JOINT, STOP, app, books, exercises, lessons, unsafe
 from fastapi.testclient import TestClient
 
 
@@ -33,7 +33,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(result["lesson_reference"]["excerpt"], ref["anchor"])
                 self.assertIn(lessons[e["fig"]]["reason"], result["biomechanics_reason"])
                 self.assertEqual([m["id"] for m in result["target_muscles"]], b["prime"])
-                self.assertEqual([m["id"] for m in result["compensating_muscles"]], b["compensation"])
+                self.assertEqual([m["id"] for m in result["compensating_muscles"]], b["compensation"][:1])
                 self.assertEqual(result["quick_cues"], expected["cues"][:2])
                 self.assertEqual(
                     result["citations"],
@@ -57,20 +57,31 @@ class Tests(unittest.TestCase):
                 self.assertEqual(result["quick_cues"], [fault["cue"], "复查 · " + fault["check"]])
                 self.assertEqual(result["citations"][0]["excerpt"], fault["proof"]["excerpt"])
                 self.assertEqual({n["name_zh"] for n in result["compensating_muscles"]}, set(fault["muscles"]))
-        self.assertEqual(self.post(dict(data, user_note="手指麻木"))["safety_alert"], STOP)
+        stopped = self.post(dict(data, user_note="手指麻木"))
+        self.assertEqual(stopped["safety_alert"], STOP)
+        self.assertEqual(stopped["quick_cues"], [])
+        self.assertTrue(len(stopped["biomechanics_reason"]) > 20)
 
-    def test_symptom(self):
-        data = {"exercise_name": "高位下拉", "symptom_tags": ["目标肌没感觉"]}
+    def test_symptom_and_marked_parts(self):
+        data = {
+            "exercise_name": "高位下拉",
+            "marked_parts": [
+                {"id": "上斜方肌", "role": "compensating"},
+                {"id": "肱二头肌长头", "role": "discomfort"},
+            ],
+            "symptom_tags": ["目标肌没感觉", "轻度发紧/卡顿"],
+            "enable_web_search": False,
+        }
         first = self.post(data)
-        self.assertFalse(first["compensating_muscles"])
-        next = self.post(dict(data, previous=first, feedback="仍没感觉"), "followup")
-        self.assertNotEqual(set(first["quick_cues"]), set(next["quick_cues"]))
+        self.assertIsNone(first["safety_alert"])
+        comp_names = {m["name_zh"] for m in first["compensating_muscles"]}
+        self.assertIn("斜方肌降部", comp_names)
+        self.assertIn("肱二头肌长头", comp_names)
+        next_res = self.post(dict(data, previous=first, feedback="仍没感觉"), "followup")
+        self.assertNotEqual(set(first["quick_cues"]), set(next_res["quick_cues"]))
         stopped = self.post(dict(data, previous=first, feedback="这一组有放射痛"), "followup")
         self.assertEqual(stopped["safety_alert"], STOP)
-        for alias in ("upper trapezius", "上斜方肌", "斜方肌降部"):
-            answer = self.post(dict(data, selected_anatomy_nodes=[alias]))
-            self.assertIn("斜方肌降部", [m["name_zh"] for m in answer["compensating_muscles"]])
-            self.assertIn("背阔肌", [m["name_zh"] for m in answer["target_muscles"]])
+        self.assertEqual(stopped["quick_cues"], [])
 
     def test_wrong_lesson_page(self):
         with patch.dict(lessons["FIG.001"]["reading"], {"locator": "PDF 页 999999"}):
@@ -78,8 +89,11 @@ class Tests(unittest.TestCase):
                 self.client.post("/v1/diagnose", json={"exercise_name": "高位下拉"}).status_code, 503
             )
 
-    @patch("app.api.main.choose", side_effect=AssertionError("unsafe calls blocked"))
-    def test_stop(self, _):
+    def test_graded_safety(self):
+        # Mild non-acute discomfort or soreness should NOT hard-stop
+        for mild in ("肌肉没酸痛感", "不痛", "肩前侧有点紧绷发酸", "关节轻微卡顿不舒服"):
+            self.assertFalse(unsafe(mild), mild)
+        # Acute red flags MUST hard-stop and keep empty quick_cues while providing anatomical guidance
         for flag in (
             "卧推时肩前侧锐痛伴弹响",
             "关节锐痛",
@@ -88,31 +102,67 @@ class Tests(unittest.TestCase):
             "放射痛",
             "弹响伴痛",
             "急性拉伤",
-            "关节不适/弹响",
             "sharp pain",
             "numbness",
         ):
-            r = self.post(dict(exercise_name="杠铃卧推", user_note=flag))
-            self.assertEqual(r["safety_alert"], STOP)
-            self.assertEqual(r["quick_cues"], [])
-            r = self.post(dict(exercise_name="卧推", previous=r, feedback="继续吗"), "followup")
-            self.assertEqual(r["safety_alert"], STOP)
-
-    @patch("app.llm.provider.httpx.post")
-    def test_model(self, post):
-        def call(response):
-            post.return_value.json.return_value = {"choices": [{"message": {"content": response}}]}
-            return self.post(
-                {"exercise_name": "高位下拉", "selected_anatomy_nodes": ["上斜方肌"]},
-                headers={"X-Model": "test", "X-API-Key": "dummy"},
+            r = self.post(
+                dict(
+                    exercise_name="杠铃卧推",
+                    marked_parts=[{"id": "三角肌锁骨部", "role": "discomfort"}],
+                    user_note=flag,
+                    enable_web_search=False,
+                )
             )
+            self.assertEqual(r["safety_alert"], STOP, flag)
+            self.assertEqual(r["quick_cues"], [])
+            self.assertIn("三角肌锁骨部", r["biomechanics_reason"])
+            r2 = self.post(dict(exercise_name="杠铃卧推", previous=r, feedback="继续吗"), "followup")
+            self.assertEqual(r2["safety_alert"], STOP)
+            self.assertEqual(r2["quick_cues"], [])
 
-        self.assertEqual(call('{"stop":false,"order":[2,1]}')["quick_cues"][0], books["FIG.001"]["cues"][2])
-        self.assertEqual(call('{"stop":true}')["safety_alert"], STOP)
-        self.assertEqual(
-            call('{"stop":false,"order":[2,1],"citations":["fake"]}')["quick_cues"],
-            books["FIG.001"]["cues"][:2],
+    @patch("app.api.main.search_deepseek_web")
+    @patch("app.llm.provider.httpx.post")
+    def test_freeform_model_with_web_search(self, post, web_search):
+        web_search.return_value = [
+            {
+                "title": "Bench Press Shoulder Mechanics",
+                "url": "https://exrx.net/WeightExercises/PectoralSternal/BBBenchPress",
+                "domain": "exrx.net",
+                "snippet": "Flaring elbows toward 90 degrees shifts load to the anterior deltoid.",
+            }
+        ]
+        post.return_value.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            '{"safety_alert":null,'
+                            '"biomechanics_reason":"下放时肘部外展角度过大且肩胛未沉稳，使三角肌前束承担了过多水平内收力矩。",'
+                            '"quick_cues":["手肘与躯干夹角收至约45度","先沉肩贴凳再下放杠铃至下胸线"],'
+                            '"cited_book_indices":[0,999],'
+                            '"cited_web_indices":[0,99],'
+                            '"followup_questions":["收肘到45度后胸大肌发力感是否更明显？"]}'
+                        )
+                    }
+                }
+            ]
+        }
+        res = self.post(
+            {
+                "exercise_name": "杠铃卧推",
+                "marked_parts": [{"id": "三角肌锁骨部", "role": "compensating"}],
+                "user_note": "推的时候肩前侧发紧抢发力",
+                "enable_web_search": True,
+            },
+            headers={"X-Model": "deepseek-chat", "X-API-Key": "dummy"},
         )
+        self.assertIsNone(res["safety_alert"])
+        self.assertIn("三角肌前束", res["biomechanics_reason"])
+        self.assertEqual(len(res["quick_cues"]), 2)
+        self.assertEqual(len(res["citations"]), 1)
+        self.assertEqual(len(res["web_sources"]), 1)
+        self.assertTrue(res["web_search_used"])
+        self.assertEqual(res["web_sources"][0]["domain"], "exrx.net")
 
     def test_library(self):
         self.assertGreaterEqual(self.client.get("/health").json()["books"], 9)

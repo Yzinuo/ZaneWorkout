@@ -43,8 +43,10 @@ class LessonFlowTest {
         compose.onNodeWithText("参与对照 ›").assertDoesNotExist()
         click("手腕后折")
         click("带入纠偏 ›")
-        click("仅查本机教材")
-        compose.onNodeWithText("先回架，杠放回掌根，拇指绕杆握紧").performScrollTo().assertIsDisplayed()
+        compose.waitUntil(15000){compose.onAllNodesWithText("02 / 02 · 补充感受").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("仅查本机教材").performClick()
+        compose.waitUntil(15000){compose.onAllNodesWithText("先回架，杠放回掌根，拇指绕杆握紧").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("先回架，杠放回掌根，拇指绕杆握紧").assertIsDisplayed()
     }
 
     @Test fun selfCheckTravelsFromAtlasToCoach(){
@@ -67,27 +69,25 @@ class LessonFlowTest {
         compose.onNodeWithText("什么时候增加难度？").performScrollTo().performClick()
         compose.onNodeWithText("看发力位").performScrollTo().performClick()
         waitText("回解剖")
-        compose.onNodeWithText("没有").performScrollTo().performClick()
-        compose.onNodeWithText("肘角没变",substring=true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("带着这次观察去纠偏 ›").performScrollTo().performClick()
-        waitText("刚才哪里不对？")
-        compose.onNodeWithText("肘角没变",substring=true).assertExists()
         compose.onNodeWithText("有").performScrollTo().performClick()
+        compose.onNodeWithText("带着这次观察去纠偏 ›").performScrollTo().performClick()
+        waitText("02 / 02 · 补充感受")
+        compose.onNodeWithText("DeepSeek 联网检索权威解剖资料").performScrollTo().assertIsDisplayed()
         // Opt in only on an isolated emulator with adb reverse and a server-side model key.
         if(InstrumentationRegistry.getArguments().getString("liveCoach")=="yes"){
             val ctx=compose.activity
             val prior=Config.read(ctx)
             try {
                 Config("http://127.0.0.1:18765","","","").save(ctx)
-                compose.onNodeWithText("获取微调口令").performClick()
-                waitText("AI 选取口令 · 教材对照")
-                compose.onNodeWithText("降低一档配重，保持肘角，让上臂合拢").assertExists()
-                compose.onNodeWithText("展开 ▾").performScrollTo().performClick()
-                compose.onNodeWithText("PDF 页 75",substring=true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("AI 解剖分析与改法").performClick()
+                waitText("为什么会这样 · 解剖力学原因")
+                compose.onNodeWithText("参考出处",substring=true).performScrollTo().performClick()
+                compose.onNodeWithText("PDF 页 75",substring=true).assertIsDisplayed()
                 return
             } finally {prior.save(ctx)}
         }
-        compose.onNodeWithText("仅查本机教材").performScrollTo().performClick()
-        compose.onNodeWithText("降低一档配重，保持肘角，让上臂合拢").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("仅查本机教材").performClick()
+        waitText("为什么会这样 · 解剖力学原因")
+        compose.onNodeWithText("降低一档配重，保持肘角，让上臂合拢").assertIsDisplayed()
     }
 }

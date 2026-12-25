@@ -49,9 +49,15 @@ type NodeInfo struct {
 	System string `json:"system"`
 }
 
+type AttachmentInfo struct {
+	Origin    string `json:"origin"`
+	Insertion string `json:"insertion"`
+	Action    string `json:"action"`
+}
+
 type anatomyFile struct {
 	Nodes       map[string]map[string]NodeInfo `json:"nodes"`
-	Attachments map[string]json.RawMessage     `json:"attachments"`
+	Attachments map[string]AttachmentInfo      `json:"attachments"`
 }
 
 type jointMusclesFile struct {
@@ -65,6 +71,7 @@ type Catalog struct {
 	Exercises     []Exercise
 	BookCues      map[string]BookCue
 	Nodes         map[string]map[string]NodeInfo
+	Attachments   map[string]AttachmentInfo
 	ConceptGroups []string
 }
 
@@ -169,6 +176,7 @@ func Load(assetsDir string) (*Catalog, error) {
 		Exercises:     exercises,
 		BookCues:      bookCues,
 		Nodes:         anatomy.Nodes,
+		Attachments:   anatomy.Attachments,
 		ConceptGroups: groups,
 	}, nil
 }

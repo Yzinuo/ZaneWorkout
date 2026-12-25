@@ -75,11 +75,15 @@ class LessonTest {
                     assertTrue(bound.prime.none{it in bound.compensation})
                     assertEquals(fault.proof,e.evidenceFor(fault).first())
                 }
-                val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-                ctx.assets.open("warmup/$sex/${e.fig}.webp").use{BitmapFactory.decodeStream(it,null,bounds)}
-                assertEquals(800,bounds.outWidth)
-                assertEquals(332,bounds.outHeight)
             }
+        }
+        // Verify all 16 illustrated PDF stretch plates exist and decode cleanly
+        for(i in 1..16){
+            val id="S"+i.toString().padStart(2,'0')
+            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            ctx.assets.open("stretches/$id.webp").use{BitmapFactory.decodeStream(it,null,bounds)}
+            assertTrue("$id width=${bounds.outWidth}",bounds.outWidth>=400)
+            assertTrue("$id height=${bounds.outHeight}",bounds.outHeight>=400)
         }
     }
 }

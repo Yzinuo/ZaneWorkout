@@ -81,19 +81,8 @@ import kotlin.math.abs
         regionGroups.filter{(r,listL)->r !in doneRegions && listL.any{it.completed>0}}.keys
     }
     val spotlightLiftId=day.lifts.firstOrNull{it.workingTotal>0 && !it.allDone}?.id
-
-    val animatedGrams by animateFloatAsState(
-        targetValue=day.volume.toFloat(),
-        animationSpec=spring(dampingRatio=0.9f,stiffness=280f),
-        label="today_volume"
-    )
-    val volumeText=if(abs(animatedGrams-day.volume)<100f) kgText(day.volume)
-        else kgText((animatedGrams/500f).toLong().coerceAtLeast(0L)*500L)
-    val progressRatio by animateFloatAsState(
-        targetValue=if(totalSets>0)day.count.toFloat()/totalSets else 0f,
-        animationSpec=spring(dampingRatio=0.86f,stiffness=260f),
-        label="today_progress"
-    )
+    val volumeText=kgText(day.volume)
+    val progressRatio=if(totalSets>0)(day.count.toFloat()/totalSets).coerceIn(0f,1f) else 0f
 
     fun close(){modal="";target="";selected="";draft=null}
     fun editPlan(session:Session,today:Boolean){
@@ -318,7 +307,6 @@ import kotlin.math.abs
                     latest.lifts.find{it.id==lift.id}?.let { t.edit(latest.change(transform(it))) }
                 },
                 view={focus.clearFocus();open(e.fig,it)},
-                warmup={focus.clearFocus();target=lift.id;modal="warmup"},
                 replace={target=lift.id;modal="pick"},
                 delete={check("移除「${e.zh}」及其组记录？"){
                     val latest=t.diary.value.days[day.date]?:day
@@ -352,10 +340,12 @@ import kotlin.math.abs
                     Spacer(Modifier.weight(1f))
                     QuietAction("清空今日",align=Alignment.CenterEnd){apply(Session(d.date))}
                 }
-                Rule(true)
-                Row(Modifier.fillMaxWidth().padding(top=18.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text("今日拉伸",style=Paper.title,modifier=Modifier.weight(1f))
-                    Text("${doneStretches.count{id->matches.any{it.id==id}}} / ${matches.size}",style=Paper.micro,color=Paper.muted)
+                if(matches.isNotEmpty()){
+                    Rule(true)
+                    Row(Modifier.fillMaxWidth().padding(top=18.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text("今日拉伸",style=Paper.title,modifier=Modifier.weight(1f))
+                        Text("${doneStretches.count{id->matches.any{it.id==id}}} / ${matches.size}",style=Paper.micro,color=Paper.muted)
+                    }
                 }
             }
             items(matches,key={it.id}){s->
@@ -390,16 +380,6 @@ import kotlin.math.abs
         }
     }
     when(modal){
-        "warmup"->day.lifts.find{it.id==target}?.let{lift->
-            Sheet(::close){
-                WarmupGuide(t.exercises.getValue(lift.fig),t.book.sex,view={
-                    close();open(lift.fig,false)
-                },add={
-                    val latest=t.diary.value.today
-                    latest.lifts.find{it.id==lift.id}?.let{save(latest.change(it.insertWarmup()))}
-                })
-            }
-        }
         "editor"->draft?.let{current->
             val index=current.ordinal
             val original=t.originalPlans.find{it.code==current.template && index in it.days.indices}

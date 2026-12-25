@@ -67,9 +67,20 @@ data class Stretch(val id:String,val title:String,val group:String,val seconds:I
 data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<String,String>,val failed:Boolean=false,
                  val customDays:Map<Pair<String,Int>,PlanDay> = emptyMap()){
     val today get()=days[date]?:Session(date)
-    val history get()=days.values.sortedByDescending{it.date}
-    fun last(fig:String)=history.asSequence().filter{it.date<date}.flatMap { it.lifts.asReversed() }
-        .firstOrNull{it.fig==fig && it.completed>0}?.sets.orEmpty().filter{it.done && !it.warmup}
+    val history:List<Session> by lazy { days.values.sortedByDescending{it.date} }
+    private val lastByFig:Map<String,List<SetLine>> by lazy {
+        val result=HashMap<String,List<SetLine>>()
+        for(session in history){
+            if(session.date>=date)continue
+            for(lift in session.lifts.asReversed()){
+                if(lift.fig !in result && lift.completed>0){
+                    result[lift.fig]=lift.sets.filter{it.done && !it.warmup}
+                }
+            }
+        }
+        result
+    }
+    fun last(fig:String)=lastByFig[fig].orEmpty()
     fun next(plan:Plan):Int {
         val last=history.firstOrNull{it.date<=date && it.template==plan.code}?:return 0
         return (last.ordinal+if(last.count>0)1 else 0)%plan.days.size
@@ -117,7 +128,24 @@ class Training private constructor(private val context:Context,val db:TrainingDb
     private val writer=Executors.newSingleThreadExecutor()
     val exercises=catalog.exercises.associateBy{it.fig}
     private fun read(name:String)=context.assets.open("$name.json").bufferedReader().use{it.readText()}
-    private val links=JSONObject(read("stretch_links"))
+    private data class StretchLink(val id:String,val hasPrime:Boolean)
+    private val stretchLinks:Map<String,Map<String,List<StretchLink>>> = run {
+        val root=JSONObject(read("stretch_links"))
+        buildMap {
+            root.keys().forEach { fig->
+                val bySex=root.getJSONObject(fig)
+                put(fig,buildMap {
+                    bySex.keys().forEach { sex->
+                        val arr=bySex.getJSONArray(sex)
+                        put(sex,List(arr.length()){i->
+                            val o=arr.getJSONObject(i)
+                            StretchLink(o.getString("id"),o.getJSONArray("prime").length()>0)
+                        })
+                    }
+                })
+            }
+        }
+    }
     private fun noteRow(key:String,value:String)=ExercisePersonalNote().apply {fig=key;cue=value}
     private fun seed(){
         db.runInTransaction {
@@ -127,8 +155,12 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                 val key=o.getString("fig")
                 if(stored[key]?.json!=o.toString())dao.exercise(ExerciseRecord().apply{fig=key;json=o.toString()})
             }
-            if(stored.isEmpty()){
-                JSONArray(read("stretches_v1")).objects().forEach { o->
+            val bundledStretches=JSONArray(read("stretches_v1")).objects()
+            val existingStretches=dao.stretches().associateBy{it.id}
+            val expectedIds=bundledStretches.map{it.getString("id")}.toSet()
+            if(existingStretches.keys!=expectedIds || bundledStretches.any{existingStretches[it.getString("id")]?.json!=it.toString()}){
+                dao.clearStretches()
+                bundledStretches.forEach { o->
                     dao.stretch(StretchRecord().apply{id=o.getString("id");json=o.toString()})
                 }
             }
@@ -161,9 +193,18 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             })
         }
     }
-    val plans get()=originalPlans.map{p->p.copy(days=p.days.mapIndexed{i,day->
-        diary.value.customDays[p.code to i] ?: day
-    })}
+    @Volatile private var cachedCustomKey:Map<Pair<String,Int>,PlanDay>?=null
+    @Volatile private var cachedPlans:List<Plan> = originalPlans
+    val plans:List<Plan> get() {
+        val custom=diary.value.customDays
+        if(custom===cachedCustomKey)return cachedPlans
+        val next=if(custom.isEmpty()) originalPlans else originalPlans.map{p->
+            p.copy(days=p.days.mapIndexed{i,day->custom[p.code to i] ?: day})
+        }
+        cachedPlans=next
+        cachedCustomKey=custom
+        return next
+    }
     private fun customDay(code:String,index:Int,items:List<Prescription>):PlanDay{
         val original=originalPlans.first{it.code==code}.days[index]
         require(items.isNotEmpty() && items.all{it.fig in exercises && it.sets in 1..100 && validGoal(it.reps)})
@@ -277,11 +318,10 @@ class Training private constructor(private val context:Context,val db:TrainingDb
     }
     fun recommend(day:Session,sex:String):List<Stretch>{
         val active=day.lifts.filter{it.completed>0}.ifEmpty {day.lifts}
-        val ranks=mutableMapOf<String,Int>()
-        for(lift in active) for(link in links.getJSONObject(lift.fig).getJSONArray(sex).objects()){
-            val key=link.getString("id")
-            val score=if(link.getJSONArray("prime").length()>0)100 else 10
-            ranks[key]=(ranks[key]?:0)+score*maxOf(1,lift.completed)
+        val ranks=HashMap<String,Int>()
+        for(lift in active) for(link in stretchLinks[lift.fig]?.get(sex).orEmpty()){
+            val score=if(link.hasPrime)100 else 10
+            ranks[link.id]=(ranks[link.id]?:0)+score*maxOf(1,lift.completed)
         }
         // Prefer supported variants. Show one card per region, with alternatives in detail.
         return stretches.filter{it.id in ranks}.sortedByDescending{ranks.getValue(it.id)}

@@ -28,6 +28,8 @@ func TestIsUnsafe(t *testing.T) {
 		"lat pulldown technique",
 		"肌肉没酸痛感",
 		"不痛",
+		"肩前侧有点紧绷发酸",
+		"关节轻微卡顿不舒服",
 	}
 	for _, s := range safe {
 		if IsUnsafe(s) {

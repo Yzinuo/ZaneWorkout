@@ -25,7 +25,8 @@ import kotlinx.coroutines.*
     exercise:Exercise, sex:String, nodes:Map<Int,Node>, selected:Int?, error:Boolean, peel:Boolean,
     reset:Int, flip:Int, autoReveal:Boolean, progress:Float, onPick:(Int)->Unit, onAnimation:(Boolean)->Unit,
     overlay:@Composable BoxScope.()->Unit, preview:@Composable ()->Unit, provider:AnatomyAssetProvider=CompleteAnatomy,
-    enableClips:Boolean=false,moving:Boolean=false,onReady:(Boolean)->Unit={},playhead:(()->Float)?=null
+    enableClips:Boolean=false,moving:Boolean=false,onReady:(Boolean)->Unit={},playhead:(()->Float)?=null,
+    markedCompensating:Set<Int> = emptySet(),markedDiscomfort:Set<Int> = emptySet()
 ) {
     val context=LocalContext.current
     var active by remember { mutableStateOf(true) }
@@ -54,6 +55,7 @@ import kotlinx.coroutines.*
         val time by rememberUpdatedState(playhead ?: {progress})
         val reveal by rememberUpdatedState(autoReveal)
         val selection by rememberUpdatedState(Triple(selected,error,peel))
+        val markedSets by rememberUpdatedState(markedCompensating to markedDiscomfort)
         var attached by remember { mutableStateOf(false) }
         LaunchedEffect(Unit){ repeat(2){withFrameNanos { }};attached=true }
         Box(Modifier.fillMaxSize().graphPaper(),contentAlignment=Alignment.Center) {
@@ -115,7 +117,7 @@ import kotlinx.coroutines.*
                         ensureActive()
                         engine.mode(mode)
                         engine.append(buffer)
-                        selection.let{engine.choose(it.first,it.second,it.third,index==0,reveal)}
+                        selection.let{engine.choose(it.first,it.second,it.third,index==0,reveal,markedSets.first,markedSets.second)}
                         onAnimation(motion!=null || engine.animated)
                         repeat(3) { withFrameNanos { engine.render(it,time()) } }
                     }
@@ -143,8 +145,10 @@ import kotlinx.coroutines.*
         LaunchedEffect(error,reset,mode,current,binding){
             current?.bind(binding)
             stage?.mode(mode)
-            stage?.choose(selected,error,peel,true,autoReveal)
+            stage?.choose(selected,error,peel,true,autoReveal,markedCompensating,markedDiscomfort)
         }
-        LaunchedEffect(selected,peel,autoReveal){ stage?.choose(selected,error,peel,false,autoReveal) }
+        LaunchedEffect(selected,peel,autoReveal,markedCompensating,markedDiscomfort){
+            stage?.choose(selected,error,peel,false,autoReveal,markedCompensating,markedDiscomfort)
+        }
     }
 }

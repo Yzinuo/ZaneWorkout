@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -162,6 +163,11 @@ func (s *Server) handleSearch(c *gin.Context) {
 
 // --- Backward-compatible /v1/diagnose & /v1/followup (exact Python & Android Service.kt contract) ---
 
+type MarkedPart struct {
+	ID   any    `json:"id"`
+	Role string `json:"role"`
+}
+
 type Muscle struct {
 	ID       int    `json:"id"`
 	NameZh   string `json:"name_zh"`
@@ -176,46 +182,74 @@ type Citation struct {
 }
 
 type Prescription struct {
-	SafetyAlert         *string    `json:"safety_alert"`
-	QuickCues           []string   `json:"quick_cues"`
-	CompensatingMuscles []Muscle   `json:"compensating_muscles"`
-	TargetMuscles       []Muscle   `json:"target_muscles"`
-	BiomechanicsReason  string     `json:"biomechanics_reason"`
-	Citations           []Citation `json:"citations"`
-	FollowupQuestions   []string   `json:"followup_questions"`
+	SafetyAlert         *string         `json:"safety_alert"`
+	QuickCues           []string        `json:"quick_cues"`
+	CompensatingMuscles []Muscle        `json:"compensating_muscles"`
+	TargetMuscles       []Muscle        `json:"target_muscles"`
+	BiomechanicsReason  string          `json:"biomechanics_reason"`
+	Citations           []Citation      `json:"citations"`
+	FollowupQuestions   []string        `json:"followup_questions"`
+	WebSources          []llm.WebSource `json:"web_sources"`
+	WebSearchUsed       bool            `json:"web_search_used"`
 }
 
 type DiagnoseRequest struct {
-	ExerciseName         string   `json:"exercise_name" binding:"required"`
-	Sex                  string   `json:"sex"`
-	SelectedAnatomyNodes []any    `json:"selected_anatomy_nodes"`
-	SymptomTags          []string `json:"symptom_tags"`
-	UserNote             string   `json:"user_note"`
-	TrainingContext      string   `json:"training_context"`
+	ExerciseName         string       `json:"exercise_name" binding:"required"`
+	Sex                  string       `json:"sex"`
+	SelectedAnatomyNodes []any        `json:"selected_anatomy_nodes"`
+	MarkedParts          []MarkedPart `json:"marked_parts"`
+	SymptomTags          []string     `json:"symptom_tags"`
+	UserNote             string       `json:"user_note"`
+	TrainingContext      string       `json:"training_context"`
+	EnableWebSearch      *bool        `json:"enable_web_search"`
 }
 
 type FollowupRequest struct {
 	ExerciseName         string       `json:"exercise_name" binding:"required"`
 	Sex                  string       `json:"sex"`
 	SelectedAnatomyNodes []any        `json:"selected_anatomy_nodes"`
+	MarkedParts          []MarkedPart `json:"marked_parts"`
 	SymptomTags          []string     `json:"symptom_tags"`
 	UserNote             string       `json:"user_note"`
 	TrainingContext      string       `json:"training_context"`
+	EnableWebSearch      *bool        `json:"enable_web_search"`
 	Previous             Prescription `json:"previous" binding:"required"`
 	Feedback             string       `json:"feedback" binding:"required"`
 }
 
-func stopPrescription() Prescription {
+func stopPrescription(reason string, targets, comps []Muscle, cits []Citation, webs []llm.WebSource) Prescription {
 	msg := safety.StopMessage
+	if targets == nil {
+		targets = []Muscle{}
+	}
+	if comps == nil {
+		comps = []Muscle{}
+	}
+	if cits == nil {
+		cits = []Citation{}
+	}
+	if webs == nil {
+		webs = []llm.WebSource{}
+	}
 	return Prescription{
 		SafetyAlert:         &msg,
 		QuickCues:           []string{},
-		CompensatingMuscles: []Muscle{},
-		TargetMuscles:       []Muscle{},
-		BiomechanicsReason:  "",
-		Citations:           []Citation{},
+		CompensatingMuscles: comps,
+		TargetMuscles:       targets,
+		BiomechanicsReason:  reason,
+		Citations:           cits,
 		FollowupQuestions:   []string{},
+		WebSources:          webs,
+		WebSearchUsed:       len(webs) > 0,
 	}
+}
+
+func buildOfflineSafetyReason(exerciseZh string, markedNames []string) string {
+	if len(markedNames) > 0 {
+		return "在「" + exerciseZh + "」中，你标记的 " + strings.Join(markedNames, "、") +
+			" 及周边肌腱、关节囊或滑囊在当前负荷与角度下可能受到过度牵拉或压迫。出现锐痛、刺痛、麻木、放射痛或弹响伴痛属于急性保护信号，请立即暂停负重与诱发动作；前往运动医学科或物理治疗师评估时，建议说明具体引发不适的动作阶段、关节角度及是否伴随放射或麻木感。"
+	}
+	return "你在「" + exerciseZh + "」中反馈了急性疼痛、麻木或关节异常保护信号，可能涉及局部肌腱、关节囊、软骨或神经通路刺激。请立即暂停所有诱发不适的动作，不要带痛继续或勉强完成组数；就医评估时请记录疼痛出现的确切位置、动作角度以及是否在休息后缓解。"
 }
 
 func (s *Server) handleDiagnose(c *gin.Context) {
@@ -224,7 +258,11 @@ func (s *Server) handleDiagnose(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "请求参数无效"})
 		return
 	}
-	s.solveCoach(c, req.ExerciseName, req.Sex, req.SelectedAnatomyNodes, req.SymptomTags, req.UserNote, req.TrainingContext, false, nil, "")
+	wantWeb := true
+	if req.EnableWebSearch != nil {
+		wantWeb = *req.EnableWebSearch
+	}
+	s.solveCoach(c, req.ExerciseName, req.Sex, req.SelectedAnatomyNodes, req.MarkedParts, req.SymptomTags, req.UserNote, req.TrainingContext, wantWeb, false, nil, "")
 }
 
 func (s *Server) handleFollowup(c *gin.Context) {
@@ -233,10 +271,82 @@ func (s *Server) handleFollowup(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "请求参数无效"})
 		return
 	}
-	s.solveCoach(c, req.ExerciseName, req.Sex, req.SelectedAnatomyNodes, req.SymptomTags, req.UserNote, req.TrainingContext, true, &req.Previous, req.Feedback)
+	wantWeb := true
+	if req.EnableWebSearch != nil {
+		wantWeb = *req.EnableWebSearch
+	}
+	s.solveCoach(c, req.ExerciseName, req.Sex, req.SelectedAnatomyNodes, req.MarkedParts, req.SymptomTags, req.UserNote, req.TrainingContext, wantWeb, true, &req.Previous, req.Feedback)
 }
 
-func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals []any, symptomTags []string, userNote, trainingCtx string, isFollow bool, prev *Prescription, feedback string) {
+func (s *Server) resolveMarkedParts(sex string, nodeVals []any, marked []MarkedPart) ([]int, []map[string]any, []string, error) {
+	if s.catalog == nil {
+		return nil, nil, nil, nil
+	}
+	nodes := s.catalog.Nodes[sex]
+	type entry struct {
+		raw  any
+		role string
+	}
+	entries := make([]entry, 0, len(marked)+len(nodeVals))
+	seenRaw := make(map[string]struct{}, len(marked))
+	for _, p := range marked {
+		role := "compensating"
+		if p.Role == "discomfort" {
+			role = "discomfort"
+		}
+		entries = append(entries, entry{raw: p.ID, role: role})
+		b, _ := json.Marshal(p.ID)
+		seenRaw[string(b)] = struct{}{}
+	}
+	for _, v := range nodeVals {
+		b, _ := json.Marshal(v)
+		if _, dup := seenRaw[string(b)]; !dup {
+			entries = append(entries, entry{raw: v, role: "compensating"})
+		}
+	}
+	allIDs := make([]int, 0, len(entries))
+	seenID := make(map[int]struct{})
+	details := make([]map[string]any, 0, len(entries))
+	nameSeen := make(map[string]struct{})
+	markedNames := make([]string, 0, len(entries))
+	for _, item := range entries {
+		ids, err := s.catalog.ResolveNodeIDs(sex, []any{item.raw})
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, id := range ids {
+			if _, dup := seenID[id]; !dup {
+				seenID[id] = struct{}{}
+				allIDs = append(allIDs, id)
+			}
+		}
+		if len(ids) > 0 {
+			first := nodes[strconv.Itoa(ids[0])]
+			att := s.catalog.Attachments[first.Zh]
+			roleZh := "发力/代偿"
+			if item.role == "discomfort" {
+				roleZh = "紧绷/不适"
+			}
+			details = append(details, map[string]any{
+				"id":        ids[0],
+				"name_zh":   first.Zh,
+				"name_en":   first.En,
+				"role":      item.role,
+				"role_zh":   roleZh,
+				"origin":    att.Origin,
+				"insertion": att.Insertion,
+				"action":    att.Action,
+			})
+			if _, dup := nameSeen[first.Zh]; !dup {
+				nameSeen[first.Zh] = struct{}{}
+				markedNames = append(markedNames, first.Zh)
+			}
+		}
+	}
+	return allIDs, details, markedNames, nil
+}
+
+func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals []any, marked []MarkedPart, symptomTags []string, userNote, trainingCtx string, enableWeb, isFollow bool, prev *Prescription, feedback string) {
 	if sex == "" {
 		sex = "Male"
 	}
@@ -250,13 +360,113 @@ func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals [
 		b, _ := json.Marshal(v)
 		fields = append(fields, string(b))
 	}
-	if isFollow && prev != nil {
-		pb, _ := json.Marshal(prev)
-		fields = append(fields, feedback, string(pb))
+	for _, p := range marked {
+		b, _ := json.Marshal(p.ID)
+		fields = append(fields, string(b))
 	}
+	if isFollow && prev != nil {
+		fields = append(fields, feedback, prev.BiomechanicsReason)
+		fields = append(fields, prev.QuickCues...)
+	}
+	key := c.GetHeader("X-API-Key")
+	model := c.GetHeader("X-Model")
+
 	if safety.AnyUnsafe(fields...) || (isFollow && prev != nil && prev.SafetyAlert != nil && *prev.SafetyAlert != "") {
 		c.Header("X-Coach-Mode", "safety")
-		resp := stopPrescription()
+		var targets, comps []Muscle
+		var markedDetails []map[string]any
+		var markedNames []string
+		var ex *assets.Exercise
+		if s.catalog != nil {
+			if found, ok := s.catalog.FindExercise(exerciseName); ok {
+				ex = found
+				nodes := s.catalog.Nodes[sex]
+				for _, id := range found.Roles[sex].Prime {
+					info := nodes[strconv.Itoa(id)]
+					targets = append(targets, Muscle{ID: id, NameZh: info.Zh, NodeHint: info.En})
+				}
+				if ids, dets, names, err := s.resolveMarkedParts(sex, nodeVals, marked); err == nil {
+					markedDetails = dets
+					markedNames = names
+					for _, id := range ids {
+						info := nodes[strconv.Itoa(id)]
+						comps = append(comps, Muscle{ID: id, NameZh: info.Zh, NodeHint: info.En})
+					}
+				}
+			}
+		}
+		exLabel := exerciseName
+		if ex != nil {
+			exLabel = ex.Zh
+		}
+		reason := buildOfflineSafetyReason(exLabel, markedNames)
+		var cits []Citation
+		var webs []llm.WebSource
+		if ex != nil && s.llmClient != nil && s.llmClient.Configured(key, model) {
+			var hits []rag.Chunk
+			var webPool []llm.WebSource
+			var wg sync.WaitGroup
+			if s.retriever != nil {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					q := strings.Join(append([]string{ex.Zh, ex.En, userNote}, markedNames...), " ")
+					if r, err := s.retriever.Search(c.Request.Context(), q, []string{ex.Joint}, "", 6); err == nil {
+						hits = r
+					}
+				}()
+			}
+			if enableWeb {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					wq := strings.Join(append([]string{ex.Zh, ex.En}, markedNames...), " ") + " anatomy pain mechanism clinical"
+					webPool = s.llmClient.SearchDeepSeekWeb(c.Request.Context(), wq, key, 3)
+				}()
+			}
+			wg.Wait()
+			bookPool := make([]llm.CoachBookSource, 0, len(hits))
+			for i, h := range hits {
+				exText := strings.TrimSpace(h.Body)
+				if len([]rune(exText)) > 360 {
+					exText = string([]rune(exText)[:360])
+				}
+				bookPool = append(bookPool, llm.CoachBookSource{
+					Index: i, Source: h.Source, Section: h.Section, Locator: h.Locator, Excerpt: exText,
+				})
+			}
+			ai, _ := s.llmClient.AnalyzeCoach(c.Request.Context(), map[string]any{
+				"exercise":     ex.Zh,
+				"exercise_en":  ex.En,
+				"marked_parts": markedDetails,
+				"symptoms":     symptomTags,
+				"user_note":    userNote,
+				"feedback":     feedback,
+			}, bookPool, webPool, key, model, true)
+			if ai != nil && strings.TrimSpace(ai.BiomechanicsReason) != "" {
+				reason = strings.TrimSpace(ai.BiomechanicsReason)
+				seenB := map[int]struct{}{}
+				for _, idx := range ai.CitedBookIndices {
+					if idx >= 0 && idx < len(bookPool) {
+						if _, dup := seenB[idx]; !dup {
+							seenB[idx] = struct{}{}
+							b := bookPool[idx]
+							cits = append(cits, Citation{Source: b.Source, Section: b.Section, Locator: b.Locator, Excerpt: b.Excerpt})
+						}
+					}
+				}
+				seenW := map[int]struct{}{}
+				for _, idx := range ai.CitedWebIndices {
+					if idx >= 0 && idx < len(webPool) {
+						if _, dup := seenW[idx]; !dup {
+							seenW[idx] = struct{}{}
+							webs = append(webs, webPool[idx])
+						}
+					}
+				}
+			}
+		}
+		resp := stopPrescription(reason, targets, comps, cits, webs)
 		s.logCoach(c, "diagnose", exerciseName, userNote+" "+feedback, "safety", true, resp)
 		c.JSON(http.StatusOK, resp)
 		return
@@ -274,26 +484,17 @@ func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals [
 	}
 	nodes := s.catalog.Nodes[sex]
 	roles := e.Roles[sex]
-	ids, err := s.catalog.ResolveNodeIDs(sex, nodeVals)
+	ids, markedDetails, markedNames, err := s.resolveMarkedParts(sex, nodeVals, marked)
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
 
 	tagsStr := strings.Join(append(append([]string{}, symptomTags...), userNote, feedback), " ")
-	idSet := make(map[int]struct{}, len(ids))
-	nameSet := make(map[string]struct{})
+	nameEnList := make([]string, 0, len(ids))
 	for _, id := range ids {
-		idSet[id] = struct{}{}
 		if info, ok := nodes[strconv.Itoa(id)]; ok {
-			nameSet[info.Zh] = struct{}{}
-		}
-	}
-	compHit := false
-	for _, cid := range roles.Compensation {
-		if _, ok := idSet[cid]; ok {
-			compHit = true
-			break
+			nameEnList = append(nameEnList, info.En)
 		}
 	}
 	errPrefix := strings.Split(e.Error, "，")[0]
@@ -304,21 +505,41 @@ func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals [
 			break
 		}
 	}
-	compare := compHit || (errPrefix != "" && strings.Contains(tagsStr, errPrefix)) || (shrugHit && plan.Contrast == "肩胛骨上提")
-
-	namesList := make([]string, 0, len(nameSet))
-	for n := range nameSet {
-		namesList = append(namesList, n)
-	}
-	namesStr := strings.Join(namesList, " ")
+	compare := len(ids) > 0 || (errPrefix != "" && strings.Contains(tagsStr, errPrefix)) || (shrugHit && plan.Contrast == "肩胛骨上提")
+	namesStr := strings.Join(markedNames, " ")
+	namesEnStr := strings.Join(nameEnList, " ")
 
 	actions := append([]string{}, plan.Actions...)
 	if compare || isFollow {
 		actions = append(actions, plan.Contrast)
 	}
-	query := strings.Join(append([]string{e.Zh, e.En, namesStr, tagsStr}, actions...), " ")
-	hits, err := s.retriever.Search(c.Request.Context(), query, actions, "", 6)
-	if err != nil {
+	query := strings.Join(append([]string{e.Zh, e.En, namesStr, namesEnStr, tagsStr}, actions...), " ")
+	webNote := userNote
+	if len([]rune(webNote)) > 80 {
+		webNote = string([]rune(webNote)[:80])
+	}
+	webQuery := strings.TrimSpace(strings.Join([]string{e.Zh, e.En, namesStr, namesEnStr, webNote, "代偿 解剖 生物力学 biomechanics anatomy compensation"}, " "))
+
+	var hits []rag.Chunk
+	var searchErr error
+	var webPool []llm.WebSource
+	wantWeb := enableWeb && s.llmClient != nil && s.llmClient.Configured(key, model)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		hits, searchErr = s.retriever.Search(c.Request.Context(), query, actions, "", 8)
+	}()
+	if wantWeb {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			webPool = s.llmClient.SearchDeepSeekWeb(c.Request.Context(), webQuery, key, 4)
+		}()
+	}
+	wg.Wait()
+	if searchErr != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "检索服务暂不可用"})
 		return
 	}
@@ -356,63 +577,36 @@ func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals [
 		return
 	}
 
-	options := plan.Cues
-	old := make([]string, 0)
-	if isFollow && prev != nil {
-		optSet := map[string]struct{}{options[0]: {}, options[1]: {}, options[2]: {}}
-		for _, q := range prev.QuickCues {
-			if _, ok := optSet[q]; ok {
-				old = append(old, q)
-			}
+	// Build grounded multi-book pool (verified joint table rows + top textbook prose chunks).
+	bookPool := make([]llm.CoachBookSource, 0, 8)
+	seenBook := make(map[string]struct{})
+	addBook := func(src, sec, loc, body string) {
+		exText := strings.TrimSpace(body)
+		if len([]rune(exText)) > 360 {
+			exText = string([]rune(exText)[:360])
 		}
-	}
-
-	payload := map[string]any{
-		"exercise": e.Zh,
-		"selected": namesStr,
-		"tags":     tagsStr,
-		"training": trainingCtx,
-		"previous": old,
-	}
-	key := c.GetHeader("X-API-Key")
-	model := c.GetHeader("X-Model")
-	result, mode := s.llmClient.ChooseCues(c.Request.Context(), payload, options, refs, key, model)
-	c.Header("X-Coach-Mode", mode)
-	if result != nil && result.Stop {
-		resp := stopPrescription()
-		s.logCoach(c, "diagnose", e.Zh, tagsStr, mode, true, resp)
-		c.JSON(http.StatusOK, resp)
-		return
-	}
-
-	order := []int{0, 2}
-	if compare {
-		order = []int{0, 1}
-	} else if strings.Contains(tagsStr, "手臂") && e.Zh == "高位下拉" {
-		order = []int{2, 0}
-	}
-	if isFollow {
-		order = pickAlternativeOrder(options, old)
-	}
-	if result != nil {
-		order = result.Order
-	}
-	if isFollow && sameSet(old, pickStrings(options, order)) {
-		order = pickAlternativeOrder(options, old)
-	}
-	if _, hasContrast := actionSet[plan.Contrast]; !hasContrast && containsInt(order, 1) {
-		filtered := make([]int, 0, 2)
-		for _, i := range order {
-			if i != 1 {
-				filtered = append(filtered, i)
-			}
+		prefix := exText
+		if len([]rune(prefix)) > 40 {
+			prefix = string([]rune(prefix)[:40])
 		}
-		for _, fallbackIdx := range []int{2, 0} {
-			if !containsInt(filtered, fallbackIdx) {
-				filtered = append(filtered, fallbackIdx)
-			}
+		sig := src + "|" + loc + "|" + prefix
+		if _, dup := seenBook[sig]; dup || len(bookPool) >= 8 {
+			return
 		}
-		order = filtered
+		seenBook[sig] = struct{}{}
+		bookPool = append(bookPool, llm.CoachBookSource{
+			Index:   len(bookPool),
+			Source:  src,
+			Section: sec,
+			Locator: loc,
+			Excerpt: exText,
+		})
+	}
+	for _, r := range refs {
+		addBook(r.Source, r.Section, r.Locator, r.Excerpt)
+	}
+	for _, h := range hits {
+		addBook(h.Source, h.Section, h.Locator, h.Body)
 	}
 
 	buildMuscles := func(mids []int) []Muscle {
@@ -425,19 +619,106 @@ func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals [
 	}
 	targets := buildMuscles(roles.Prime)
 	comps := []Muscle{}
-	if compare {
+	if len(ids) > 0 {
+		comps = buildMuscles(ids)
+	} else if compare {
 		comps = buildMuscles(roles.Compensation)
 	}
 
-	reason := "按附录核对的目标关节活动为" + strings.Join(plan.Actions, "、") + "。"
-	if compare && containsString(plan.Actions, plan.Contrast) {
-		reason += "两组肌肉均见于同一活动，不能据此判为代偿。"
-	} else if compare && len(comps) > 0 {
-		reason += "另对照" + plan.Contrast + "涉及的" + comps[0].NameZh + "。点选只表示感受位置，不能证明发生了代偿。"
-	} else if namesStr != "" {
-		reason += "你标记了" + namesStr + "，仅凭位置无法判断代偿。"
+	targetNames := make([]string, 0, len(targets))
+	for _, m := range targets {
+		targetNames = append(targetNames, m.NameZh)
 	}
-	reason += "口令由关节功能推导，教材没有给出个体诊断。"
+	prevCues := []string{}
+	prevReason := ""
+	if isFollow && prev != nil {
+		prevCues = prev.QuickCues
+		prevReason = prev.BiomechanicsReason
+	}
+	payload := map[string]any{
+		"exercise":         e.Zh,
+		"exercise_en":      e.En,
+		"target_muscles":   targetNames,
+		"marked_parts":     markedDetails,
+		"symptom_tags":     symptomTags,
+		"user_note":        userNote,
+		"training_context": trainingCtx,
+		"previous_cues":    prevCues,
+		"previous_reason":  prevReason,
+		"feedback":         feedback,
+	}
+
+	ai, mode := s.llmClient.AnalyzeCoach(c.Request.Context(), payload, bookPool, webPool, key, model, false)
+	c.Header("X-Coach-Mode", mode)
+	kind := "diagnose"
+	if isFollow {
+		kind = "followup"
+	}
+
+	if ai != nil && ai.SafetyAlert != nil && strings.TrimSpace(*ai.SafetyAlert) != "" {
+		c.Header("X-Coach-Mode", "safety")
+		chosenBooks := pickBookCitations(bookPool, ai.CitedBookIndices, refs)
+		chosenWeb := pickWebSources(webPool, ai.CitedWebIndices, false)
+		reason := strings.TrimSpace(ai.BiomechanicsReason)
+		if reason == "" {
+			reason = buildOfflineSafetyReason(e.Zh, markedNames)
+		}
+		resp := stopPrescription(reason, targets, comps, chosenBooks, chosenWeb)
+		s.logCoach(c, kind, e.Zh, tagsStr, "safety", true, resp)
+		c.JSON(http.StatusOK, resp)
+		return
+	}
+
+	if ai != nil && mode == "model" {
+		chosenBooks := pickBookCitations(bookPool, ai.CitedBookIndices, refs)
+		chosenWeb := pickWebSources(webPool, ai.CitedWebIndices, true)
+		fups := ai.FollowupQuestions
+		if len(fups) == 0 {
+			fups = []string{"按这几处调整试一组后，目标肌发力感有提升吗？"}
+		}
+		resp := Prescription{
+			SafetyAlert:         nil,
+			QuickCues:           ai.QuickCues,
+			CompensatingMuscles: comps,
+			TargetMuscles:       targets,
+			BiomechanicsReason:  strings.TrimSpace(ai.BiomechanicsReason),
+			Citations:           chosenBooks,
+			FollowupQuestions:   fups,
+			WebSources:          chosenWeb,
+			WebSearchUsed:       len(chosenWeb) > 0,
+		}
+		s.logCoach(c, kind, e.Zh, tagsStr, mode, false, resp)
+		c.JSON(http.StatusOK, resp)
+		return
+	}
+
+	// Deterministic local / fallback textbook path
+	options := plan.Cues
+	old := make([]string, 0)
+	if isFollow && prev != nil {
+		optSet := map[string]struct{}{options[0]: {}, options[1]: {}, options[2]: {}}
+		for _, q := range prev.QuickCues {
+			if _, ok := optSet[q]; ok {
+				old = append(old, q)
+			}
+		}
+	}
+	order := []int{0, 2}
+	if compare {
+		order = []int{0, 1}
+	} else if strings.Contains(tagsStr, "手臂") && e.Zh == "高位下拉" {
+		order = []int{2, 0}
+	}
+	if isFollow {
+		order = pickAlternativeOrder(options, old)
+	}
+
+	reason := "按附录核对的目标关节活动为" + strings.Join(plan.Actions, "、") + "。"
+	if namesStr != "" {
+		reason += " 你在 3D 模型上标记了 " + namesStr + "，建议先按下方口令调整握距、发力启动顺序与负荷后再对比发力感。"
+	} else if compare && len(comps) > 0 {
+		reason += " 另对照 " + plan.Contrast + " 涉及的 " + comps[0].NameZh + "。"
+	}
 
 	question := "能描述一下哪一段最难控制吗？"
 	if compare || isFollow {
@@ -453,13 +734,54 @@ func (s *Server) solveCoach(c *gin.Context, exerciseName, sex string, nodeVals [
 		BiomechanicsReason:  reason,
 		Citations:           refs,
 		FollowupQuestions:   []string{question},
-	}
-	kind := "diagnose"
-	if isFollow {
-		kind = "followup"
+		WebSources:          []llm.WebSource{},
+		WebSearchUsed:       false,
 	}
 	s.logCoach(c, kind, e.Zh, tagsStr, mode, false, resp)
 	c.JSON(http.StatusOK, resp)
+}
+
+func pickBookCitations(pool []llm.CoachBookSource, indices []int, fallback []Citation) []Citation {
+	seen := make(map[int]struct{}, len(indices))
+	out := make([]Citation, 0, len(indices))
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(pool) {
+			continue
+		}
+		if _, dup := seen[idx]; dup {
+			continue
+		}
+		seen[idx] = struct{}{}
+		b := pool[idx]
+		out = append(out, Citation{Source: b.Source, Section: b.Section, Locator: b.Locator, Excerpt: b.Excerpt})
+	}
+	if len(out) == 0 {
+		return fallback
+	}
+	return out
+}
+
+func pickWebSources(pool []llm.WebSource, indices []int, fallbackTop bool) []llm.WebSource {
+	seen := make(map[int]struct{}, len(indices))
+	out := make([]llm.WebSource, 0, len(indices))
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(pool) {
+			continue
+		}
+		if _, dup := seen[idx]; dup {
+			continue
+		}
+		seen[idx] = struct{}{}
+		out = append(out, pool[idx])
+	}
+	if len(out) == 0 && fallbackTop && len(pool) > 0 {
+		n := len(pool)
+		if n > 2 {
+			n = 2
+		}
+		return append([]llm.WebSource{}, pool[:n]...)
+	}
+	return out
 }
 
 // --- Full-book grounded RAG Q&A (/v1/rag/ask) ---

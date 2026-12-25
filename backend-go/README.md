@@ -43,13 +43,29 @@ sudo journalctl -u zaneworkout -n 50 --no-pager
    ssh 43.143.81.125 "/opt/zaneworkout/bin/import-books -file /opt/zaneworkout/data/library_export.jsonl.gz -assets /opt/zaneworkout/assets"
    ```
 
+## 云端服务一键更新（v0.12：3D 多点标注 + DeepSeek 联网搜索 + 分级安全归因）
+
+在本地推送 Git 后，SSH 登录 `43.143.81.125` 更新代码并重新编译重启（复用现有 `/opt/zaneworkout/.env` 里的 `DEEPSEEK_API_KEY`，无需额外申请搜索 Key）：
+
+```bash
+ssh 43.143.81.125
+cd /opt/zaneworkout/src && git pull origin main
+cd /opt/zaneworkout/src/backend-go
+go test ./...
+go build -o /opt/zaneworkout/bin/server ./cmd/server
+sudo systemctl restart zaneworkout
+sudo systemctl status zaneworkout --no-pager
+```
+
+（如果服务器不是 git 克隆部署，也可在本地直接 `scp -r backend-go 43.143.81.125:/opt/zaneworkout/` 后在服务器 `go build -o /opt/zaneworkout/bin/server ./cmd/server && sudo systemctl restart zaneworkout`。）
+
 ## 主要接口
 
 所有接口（当配置了 `SERVICE_TOKEN` 时）需携带请求头 `X-Service-Token`。
 
 - `GET /health`：书库统计、数据库类型、模型配置状态
 - `GET /v1/knowledge/search?q=...&limit=6`：混合检索原文片段
-- `POST /v1/diagnose` / `POST /v1/followup`：兼容 Android 客户端的动作观察纠偏（带安全红线）
+- `POST /v1/diagnose` / `POST /v1/followup`：v0.12 动作纠偏——支持 `marked_parts`（3D 多点肌肉+代偿/不适角色）、`enable_web_search`（并发调用 DeepSeek 官方 Search API）、本地 9 本书 RAG、自由生物力学归因与分级安全红线（返回 `citations` + `web_sources`）
 - `POST /v1/rag/ask`：全书 RAG 自由问答（可选结合近 28 天训练摘要 + 严格校验原书引文）
 - `GET / PUT / DELETE /v1/workout/sessions/:date`：按日训练记录 CRUD
 - `GET / PUT /v1/workout/notes/:fig`：动作个人发力口令

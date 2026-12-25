@@ -65,6 +65,9 @@ func TestAuthAndSafety(t *testing.T) {
 	if len(resp.QuickCues) != 0 {
 		t.Fatalf("expected empty quick_cues on safety alert, got %+v", resp.QuickCues)
 	}
+	if resp.BiomechanicsReason == "" {
+		t.Fatalf("expected anatomical safety guidance in biomechanics_reason, got empty")
+	}
 
 	// Safety red flag short-circuit on /v1/rag/ask
 	body, _ = json.Marshal(map[string]any{

@@ -2,10 +2,19 @@ android {
     defaultConfig {
         applicationId 'com.zane.workout'
         targetSdk 36
-        versionCode 11
+        versionCode 12
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        versionName "0.11"
+        versionName "0.12"
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Reuse debug keystore so release builds upgrade existing personal installs without wiping Room data.
+            signingConfig signingConfigs.debug
+        }
     }
     androidResources { noCompress += ['glb'] }
 }

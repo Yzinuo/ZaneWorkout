@@ -116,12 +116,12 @@ class AtlasIndex(catalog:Catalog) {
 
 fun redFlag(input:String):Boolean {
     val text=input.lowercase().filter { it.isLetter() }
-    val acute=listOf("锐痛","刺痛","刺疼","剧痛","关节痛","弹响伴痛","麻木","发麻","麻了","放射","拉伤","受伤","扭伤","肿胀","pain","numb","tingl","酥麻","麻痹","针刺","关节不适","关节弹响","脱臼","撕裂","胸闷","头晕","呼吸困难","sharp","radiat","injury","sprain","strain","hurts")
+    val acute=listOf("锐痛","刺痛","刺疼","剧痛","关节痛","弹响伴痛","麻木","发麻","麻了","酥麻","麻痹","针刺","放射","拉伤","受伤","扭伤","肿胀","numb","tingl","脱臼","撕裂","胸闷","头晕","呼吸困难","sharp","radiat","injury","sprain","strain")
     if(acute.any(text::contains))return true
     val residual=text
         .replace(Regex("(没|没有|不|无|不算|并非|不是)(什么)?(酸|胀)?[痛疼](感)?"),"")
         .replace(Regex("酸[痛疼]"),"")
-    return listOf("痛","疼").any(residual::contains)
+    return listOf("痛","疼","pain","hurts").any(residual::contains)
 }
 const val STOP="请立即停练，不要带痛继续。请咨询运动医学医生或物理治疗师。"
 

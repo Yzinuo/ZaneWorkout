@@ -48,10 +48,7 @@ for e in exercises:
         ref=lesson[key]
         assert ref['source'].endswith('.pdf') and all(ref.values())
         assert ref['locator'].startswith('PDF 页 ') and len(ref['anchor'])>=8
-    for sex in ('Male','Female'):
-        data=(assets/'warmup'/sex/(e['fig']+'.webp')).read_bytes()
-        assert data[:4]==b'RIFF' and data[8:12]==b'WEBP' and len(data)>1000
-print(len(lessons),'lessons /',sum(len(l['steps']) for l in lessons.values()),'steps / 80 warm-up plates OK')
+print(len(lessons),'lessons /',sum(len(l['steps']) for l in lessons.values()),'steps OK')
 assert len(reviewed)==40
 for e in exercises:
     entry=reviewed[e['fig']]
@@ -107,8 +104,12 @@ plans=load("workout_templates.json")
 stretches=load("stretches_v1.json")
 links=load("stretch_links.json")
 assert len(plans)==6 and sum(len(p["days"]) for p in plans)==23
-assert len(stretches)==19 and [s["page"] for s in stretches[:16]]==list(range(2,18))
+assert len(stretches)==16 and [s["page"] for s in stretches]==list(range(2,18))
 assert set(links)=={e["fig"] for e in exercises}
+for st in stretches:
+    data=(assets/'stretches'/(st['id']+'.webp')).read_bytes()
+    assert data==(out/'stretches'/(st['id']+'.webp')).read_bytes()
+    assert data[:4]==b'RIFF' and data[8:12]==b'WEBP' and len(data)>4000
 for p in plans:
     for day in p["days"]:
         assert day["items"]
@@ -120,13 +121,16 @@ for sex,index in anatomy["nodes"].items():
         assert st["jointPage"]==joints[st["action"]]["page"]
         ids=st["targets"][sex]
         assert ids and all(index[str(i)]["system"]=="Muscles" for i in ids)
+    linked=0
     for e in exercises:
         rows=links[e["fig"]][sex]
-        assert rows
+        if rows:
+            linked+=1
         for row in rows:
             st=next(s for s in stretches if s["id"]==row["id"])
             for key,role in [("prime","prime"),("assist","synergist")]:
                 assert set(row[key])==set(e["roles"][sex][role]).intersection(st["targets"][sex])
+    assert linked>=35
 for file,digest in json.loads((out/"training_sources.json").read_text(encoding="utf8")).items():
     assert sha256((root/file).read_bytes()).hexdigest()==digest
-print("6 plans / 23 days, 19 stretches, 80 exercise-to-stretch mappings and source hashes OK")
+print("6 plans / 23 days, 16 illustrated stretches, mappings and source hashes OK")

@@ -89,3 +89,42 @@ func TestVerifyKey(t *testing.T) {
 		t.Fatalf("expected invalid 401, got valid=%v status=%d err=%v", valid, status, err)
 	}
 }
+
+func TestSearchDeepSeekWebAndAnalyzeCoach(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/tools/search" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{
+						"title":   "Bench Press Anterior Deltoid Mechanics",
+						"url":     "https://www.exrx.net/WeightExercises/PectoralSternal/BBBenchPress",
+						"summary": "Excessive elbow flare increases anterior deltoid moment arm.",
+					},
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]string{
+						"content": `{"safety_alert":null,"biomechanics_reason":"肘部外展角度过大导致三角肌前束主导水平内收。","quick_cues":["手肘收至45度夹角","先沉肩贴紧卧推凳"],"cited_book_indices":[0],"cited_web_indices":[0],"followup_questions":["收肘后胸大肌发力感增强了吗？"]}`,
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cli := NewClient(&config.Config{LLMBaseURL: srv.URL, LLMModel: "deepseek-chat", LLMAPIKey: "test"})
+	web := cli.SearchDeepSeekWeb(context.Background(), "杠铃卧推 三角肌前束", "", 4)
+	if len(web) != 1 || web[0].Domain != "exrx.net" {
+		t.Fatalf("unexpected web search results: %+v", web)
+	}
+	books := []CoachBookSource{{Index: 0, Source: "推拿按摩的解剖学基础 · 附录", Section: "肩水平内收", Locator: "印刷页 409", Excerpt: "胸大肌 三角肌锁骨部"}}
+	out, mode := cli.AnalyzeCoach(context.Background(), map[string]any{"exercise": "杠铃卧推"}, books, web, "", "", false)
+	if mode != "model" || out == nil || len(out.QuickCues) != 2 || len(out.CitedWebIndices) != 1 {
+		t.Fatalf("unexpected analysis: mode=%s out=%+v", mode, out)
+	}
+}

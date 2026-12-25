@@ -66,13 +66,13 @@ for code,name,split in [
                       days=[dict(title=t,items=[refs[ex[n-1]['fig']] for n in ns]) for t,ns in split]))
 emit('workout_templates',plans)
 
-# The visual transcription is checked in as text. External supplements have no PDF page.
-extras={'NHS':'https://www.nhs.uk/live-well/exercise/how-to-stretch-after-exercising/',
-        'ACE':'https://www.acefitness.org/resources/everyone/exercise-library/16/cobra/',
-        'RM':'https://patientinfolibrary.royalmarsden.nhs.uk/sites/default/files/documents/RS-1554-02.pdf#page=19'}
+# Only stretches backed by the bundled illustrated PDF (pages 2..17) are included.
 stretches=[]
 for n,line in enumerate((here/'stretch_notes.txt').read_text(encoding='utf8').splitlines(),1):
+    if not line.strip():
+        continue
     page,title,group,target,action,seconds,rounds,cue,warning=line.split('|')
+    assert page.isdigit(), line
     names=target.split()
     bysex={}
     for sex,values in nodes.items():
@@ -82,8 +82,8 @@ for n,line in enumerate((here/'stretch_notes.txt').read_text(encoding='utf8').sp
     assert int(seconds)>0 and int(rounds)>0
     stretches.append(dict(id=f'S{n:02}',title=title,group=group,targets=bysex,
         action=action,jointPage=joints[action]['page'],seconds=int(seconds),rounds=int(rounds),
-        cue=cue,warning=warning,source=extras.get(page,f'拉伸合集 · 第 {page} 页'),page=int(page) if page.isdigit() else None))
-assert [a['page'] for a in stretches[:16]]==list(range(2,18))
+        cue=cue,warning=warning,source=f'拉伸合集 · 第 {page} 页',page=int(page)))
+assert len(stretches)==16 and [a['page'] for a in stretches]==list(range(2,18))
 links={}
 for e in ex:
     links[e['fig']]={}
@@ -95,8 +95,8 @@ for e in ex:
             assist=sorted(ids.intersection(b['synergist']))
             if prime or assist:
                 ranked.append(dict(id=st['id'],prime=prime,assist=assist))
-        assert ranked,e['zh']
         links[e['fig']][sex]=ranked
+assert sum(1 for e in ex if links[e['fig']]['Male'])>=35
 emit('stretches_v1',stretches)
 emit('stretch_links',links)
 (out/'training_sources.json').write_text(json.dumps({p.name:hashlib.sha256(p.read_bytes()).hexdigest()

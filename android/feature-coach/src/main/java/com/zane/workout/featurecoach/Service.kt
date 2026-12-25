@@ -56,7 +56,7 @@ data class Config(val base:String,val model:String,val token:String,val key:Stri
         val c=URI(base+path).toURL().openConnection() as HttpURLConnection
         try {
             c.instanceFollowRedirects=false
-            c.connectTimeout=4000
+            c.connectTimeout=4500
             c.readTimeout=readTimeoutMs
             c.useCaches=false
             if(token.isNotBlank())c.setRequestProperty("X-Service-Token",token)
@@ -133,15 +133,65 @@ suspend fun Config.syncWorkouts(training:Training):SyncResult {
     return SyncResult(r.optInt("uploaded",0),r.optInt("total",0),r.optString("serverTime"))
 }
 
+enum class PartRole(val api:String,val label:String) {
+    COMPENSATING("compensating","发力/代偿"),
+    DISCOMFORT("discomfort","紧绷/不适")
+}
+
+data class MarkedPart(val id:Int,val role:PartRole=PartRole.COMPENSATING) : java.io.Serializable
+
 internal data class CoachCitation(val source:String,val section:String,val locator:String,val excerpt:String)
-internal data class Answer(val cues:List<String>,val compare:Boolean,val citations:List<CoachCitation>,
-    val reason:String,val mode:String,val previous:JSONObject?=null,val question:String="",val stop:Boolean=false)
+internal data class WebSource(val title:String,val url:String,val domain:String,val snippet:String)
+internal data class Answer(
+    val cues:List<String>,
+    val compare:Boolean,
+    val citations:List<CoachCitation>,
+    val reason:String,
+    val mode:String,
+    val previous:JSONObject?=null,
+    val question:String="",
+    val safetyAlert:String?=null,
+    val webSources:List<WebSource> = emptyList(),
+    val webSearchUsed:Boolean=false,
+    val compensatingIds:List<Int> = emptyList()
+) {
+    val stop get()=!safetyAlert.isNullOrBlank()
+}
 
 private fun Proof.toCoachCitation()=CoachCitation("《推拿按摩的解剖学基础》附录",key,"p.$page",excerpt)
 
-internal fun offline(e:Exercise,sex:String,id:Int?,why:String,tags:List<String> = emptyList(),
-                     observation:Observation?=null,step:Fault?=null):Answer {
-    val compare=id in e.roles.getValue(sex).compensation || ("代偿酸胀" in tags && observation==null)
+internal fun offline(
+    e:Exercise,
+    sex:String,
+    markedParts:List<MarkedPart>,
+    nodes:Map<Int,Node>,
+    why:String,
+    tags:List<String> = emptyList(),
+    note:String="",
+    observation:Observation?=null,
+    step:Fault?=null
+):Answer {
+    val rawText=(tags+note).joinToString(" ")
+    val ids=markedParts.map{it.id}
+    val names=ids.mapNotNull{nodes[it]?.zh}.distinct()
+    if(redFlag(rawText)){
+        val reason=if(names.isNotEmpty()){
+            "在「${e.zh}」中，你标记的 ${names.joinToString("、")} 及周边肌腱、关节囊或滑囊在当前负荷与角度下可能受到过度牵拉或压迫。出现锐痛、刺痛、麻木、放射痛或弹响伴痛属于急性保护信号，请立即暂停负重与诱发动作；前往运动医学科或物理治疗师评估时，建议说明具体引发不适的动作阶段、关节角度及是否伴随放射或麻木感。"
+        } else {
+            "你在「${e.zh}」中反馈了急性疼痛、麻木或关节异常保护信号，可能涉及局部肌腱、关节囊、软骨或神经通路刺激。请立即暂停所有诱发不适的动作，不要带痛继续；就医评估时请记录疼痛出现的确切位置、动作角度以及是否在休息后缓解。"
+        }
+        return Answer(
+            cues=emptyList(),
+            compare=ids.isNotEmpty(),
+            citations=e.evidenceFor(step).map(Proof::toCoachCitation),
+            reason=reason,
+            mode="安全保护 · 离线参考",
+            safetyAlert=STOP,
+            compensatingIds=ids
+        )
+    }
+    val baseComp=e.roles.getValue(sex).compensation
+    val compare=ids.isNotEmpty() || tags.any{it.contains("代偿")}
     val cues=when(observation){
         Observation.YES -> listOf(e.lesson.change,e.verified[0])
         Observation.NO -> listOf(e.verified[0],e.lesson.stable.substringAfterLast('。'))
@@ -149,13 +199,33 @@ internal fun offline(e:Exercise,sex:String,id:Int?,why:String,tags:List<String> 
         null -> listOf(e.verified[0],if(compare)e.verified[1] else e.verified[2])
     }
     val targeted=if(step==null)cues else listOf(step.cue,"复查 · "+step.check)
-    return Answer(targeted,compare,e.evidenceFor(step).map(Proof::toCoachCitation),
-        step?.why ?: (e.lesson.reason+" 仅凭感受无法判定代偿。"),why+" · 离线速查")
+    val baseReason=step?.why ?: e.lesson.reason
+    val reason=if(names.isNotEmpty()){
+        "$baseReason 你在 3D 模型上标记了 ${names.joinToString("、")}，联网/云端恢复后可获得结合 9 本教材与联网解剖资料的深度归因，当前先按下方教材口令微调观察。"
+    } else baseReason
+    return Answer(
+        cues=targeted,
+        compare=compare,
+        citations=e.evidenceFor(step).map(Proof::toCoachCitation),
+        reason=reason,
+        mode=if(why.isBlank())"本机教材速查" else "$why · 本机教材速查",
+        compensatingIds=if(ids.isNotEmpty()) ids else if(compare) baseComp else emptyList()
+    )
 }
 
-internal suspend fun Config.request(t:Training,e:Exercise,sex:String,id:Int?,tags:List<String>,
-                                    note:String,old:JSONObject?,feedback:String,observation:Observation?=null,
-                                    step:Fault?=null):Answer{
+internal suspend fun Config.request(
+    t:Training,
+    e:Exercise,
+    sex:String,
+    markedParts:List<MarkedPart>,
+    tags:List<String>,
+    note:String,
+    old:JSONObject?,
+    feedback:String,
+    enableWebSearch:Boolean=true,
+    observation:Observation?=null,
+    step:Fault?=null
+):Answer {
     val diary=t.diary.value
     val lines=diary.today.lifts.filter{it.fig==e.fig}.flatMap{it.sets}.filter{it.done && !it.warmup}
     val prevSets=diary.last(e.fig)
@@ -170,20 +240,34 @@ internal suspend fun Config.request(t:Training,e:Exercise,sex:String,id:Int?,tag
         } else ""
         " · 上次最佳 ${prevBest.kg} kg × ${prevBest.reps}$delta"
     } else ""
-    val trainingCtx="今日已完成 "+lines.size+" 正式组 "+lines.takeLast(3).joinToString {it.kg+" kg × "+it.reps}+overloadNote
-    val observationText=if(step!=null)"用户选择「${step.label}」。${step.why}建议先试「${step.cue}」"
-        else "观察问题「${e.lesson.question}」回答「${observation?.label?:"未观察"}」"
-    val teaching="新手练习 ${e.direction}。$observationText。${e.lesson.reason} 复查要看${step?.check ?: e.lesson.check} 请用日常语言解释一处偏差、调整和复查，勿凭酸胀判定代偿，勿把教学推论当成教材原话。"
-    val symptoms=if(step==null)tags else listOf("动作偏差·"+step.label)+tags.take(9)
-    val body=JSONObject().put("exercise_name",e.zh).put("sex",sex)
-        .put("selected_anatomy_nodes",JSONArray(listOfNotNull(id))).put("symptom_tags",JSONArray(symptoms))
-        .put("user_note",note).put("training_context","$trainingCtx · $teaching".take(500))
+    val trainingCtx=buildString {
+        append("今日已完成 ${lines.size} 正式组")
+        if(lines.isNotEmpty()) append(" "+lines.takeLast(3).joinToString {it.kg+" kg × "+it.reps})
+        append(overloadNote)
+        if(step!=null) append(" · 关联偏差：${step.label}")
+        else if(observation!=null) append(" · 自查「${e.lesson.question}」答「${observation.label}」")
+    }.take(500)
+
+    val symptoms=if(step==null)tags else (listOf("动作偏差·"+step.label)+tags).distinct().take(10)
+    val markedArr=JSONArray().apply {
+        markedParts.forEach { p->
+            put(JSONObject().put("id",p.id).put("role",p.role.api))
+        }
+    }
+    val body=JSONObject()
+        .put("exercise_name",e.zh)
+        .put("sex",sex)
+        .put("selected_anatomy_nodes",JSONArray(markedParts.map{it.id}))
+        .put("marked_parts",markedArr)
+        .put("symptom_tags",JSONArray(symptoms))
+        .put("user_note",note)
+        .put("training_context",trainingCtx)
+        .put("enable_web_search",enableWebSearch)
     if(old!=null)body.put("previous",old).put("feedback",feedback)
-    val (r,mode)=call(if(old==null)"/v1/diagnose" else "/v1/followup",body,readTimeoutMs=18000)
+
+    val (r,mode)=call(if(old==null)"/v1/diagnose" else "/v1/followup",body,readTimeoutMs=28000)
     require(r.has("safety_alert"))
-    if(!r.isNull("safety_alert"))return Answer(emptyList(),false,emptyList(),"","",stop=true)
-    val steps=r.getJSONArray("quick_cues").run{List(length()){getString(it).trim()}.filter{it.isNotEmpty()}}.take(4)
-    require(steps.size>=2)
+
     val parsedRefs=r.optJSONArray("citations")?.run{
         List(length()){i->
             val row=getJSONObject(i)
@@ -193,66 +277,61 @@ internal suspend fun Config.request(t:Training,e:Exercise,sex:String,id:Int?,tag
                 row.optString("locator"),
                 row.optString("excerpt")
             )
-        }.filter{citation->citation.source.isNotBlank() && (e.proofs+e.evidenceFor(step)).any{proof->
-            proof.key==citation.section && proof.excerpt==citation.excerpt &&
-                citation.locator.removePrefix("印刷页 ").removePrefix("p.").trim()==proof.page
-        }}
+        }.filter{it.source.isNotBlank() && it.excerpt.isNotBlank()}
     }.orEmpty()
-    require(parsedRefs.isNotEmpty())
-    r.optJSONObject("lesson_reference")?.let{ref->
-        val local=e.lesson.reading
-        require(ref.optString("source")==local.source && ref.optString("section")==local.section &&
-            ref.optString("locator")==local.locator && ref.optString("excerpt")==local.anchor)
+    val parsedWeb=r.optJSONArray("web_sources")?.run{
+        List(length()){i->
+            val row=getJSONObject(i)
+            WebSource(
+                row.optString("title"),
+                row.optString("url"),
+                row.optString("domain"),
+                row.optString("snippet")
+            )
+        }.filter{it.title.isNotBlank() && it.url.isNotBlank()}
+    }.orEmpty()
+    val webUsed=r.optBoolean("web_search_used",parsedWeb.isNotEmpty())
+    val compIds=r.optJSONArray("compensating_muscles")?.run{
+        List(length()){i->getJSONObject(i).optInt("id",-1)}.filter{it>=0}
+    }.orEmpty()
+    val reason=r.optString("biomechanics_reason").trim()
+
+    if(!r.isNull("safety_alert")){
+        val alertText=r.optString("safety_alert").ifBlank{STOP}
+        return Answer(
+            cues=emptyList(),
+            compare=compIds.isNotEmpty() || markedParts.isNotEmpty(),
+            citations=parsedRefs,
+            reason=reason,
+            mode=if(webUsed)"安全警示 · 教材 + 联网" else "安全警示 · 解剖参考",
+            previous=r,
+            safetyAlert=alertText,
+            webSources=parsedWeb,
+            webSearchUsed=webUsed,
+            compensatingIds=compIds.ifEmpty{markedParts.map{it.id}}
+        )
     }
-    val compCount=r.optJSONArray("compensating_muscles")?.length() ?: 0
-    val compare=compCount>0 || id in e.roles.getValue(sex).compensation || ("代偿酸胀" in tags && observation==null)
-    var finalSteps=steps
-    var finalRefs=parsedRefs
-    var finalReason=r.optString("biomechanics_reason")
-    var enriched=false
-    var label=when(mode){"model"->"AI 选取口令 · 教材对照";"fallback"->"模型不可用 · 教材速查";else->"教材检索"}
-    // Enrich with multi-book grounded RAG when LLM key is available & user supplied detail/followup
-    if(key.isNotBlank() && !r.has("lesson_reference") && (note.isNotBlank() || old!=null || observation!=null || step!=null)){
-        val qText=buildString {
-            append("${e.zh} 动作纠偏：")
-            append(teaching)
-            if(tags.isNotEmpty()) append(tags.joinToString("、"))
-            if(note.isNotBlank()) append("；$note")
-            if(old!=null && feedback.isNotBlank()) append("；试后反馈：$feedback")
-            if(overloadNote.isNotBlank()) append(overloadNote)
-        }
-        val rag=try{askRag(qText,e.zh,true,diary.localDigest28d(t.exercises))}
-            catch(cancel:kotlinx.coroutines.CancellationException){throw cancel}
-            catch(_:Exception){null}
-        if(rag?.safetyAlert!=null) return Answer(emptyList(),false,emptyList(),"","",stop=true)
-        if(rag!=null && rag.mode=="model" && rag.keyPoints.size>=2 && rag.citations.any{
-                it.source.isNotBlank() && it.locator.isNotBlank() && it.excerpt.isNotBlank()
-            }){
-            enriched=true
-            finalSteps=rag.keyPoints.take(3)
-            if(rag.answer.isNotBlank()) finalReason=rag.answer
-            val extra=rag.citations.filter{it.source.isNotBlank() && it.locator.isNotBlank() && it.excerpt.isNotBlank()}
-                .map{CoachCitation(it.source,it.section,it.locator,it.excerpt)}
-            if(extra.isNotEmpty()) finalRefs=(extra+parsedRefs).distinctBy{it.source+it.locator+it.excerpt.take(24)}.take(6)
-            label="DeepSeek · 多书 RAG"
-        }
+
+    val steps=r.getJSONArray("quick_cues").run{List(length()){getString(it).trim()}.filter{it.isNotEmpty()}}.take(4)
+    require(steps.size>=2)
+    val label=when(mode){
+        "model" -> if(webUsed)"DeepSeek · 教材 + 联网" else "DeepSeek · 教材库"
+        "fallback" -> "模型暂不可用 · 教材速查"
+        else -> "教材检索"
     }
-    if(observation!=null && old==null && !enriched){
-        val guided=offline(e,sex,id,"",tags,observation).cues
-        finalSteps=if(mode=="model")(listOf(guided[if(observation==Observation.YES)0 else 1])+steps).distinct() else guided
-        if(mode!="model")label="动作自查 · 教材对照"
-    }
-    if(step!=null && old==null){
-        val tailored=listOf(step.cue,"复查 · "+step.check)
-        finalSteps=if(mode=="model" || enriched)(tailored+finalSteps).distinct() else tailored
-        if(mode!="model" && !enriched)finalReason=step.why
-    }
-    if(step!=null){
-        val related=e.evidenceFor(step).map(Proof::toCoachCitation)
-        finalRefs=(related+finalRefs.filterNot{it in parsedRefs}).distinctBy{it.source+it.locator+it.excerpt}
-    }
-    val reason=step?.why ?: e.lesson.reason
-    if(!finalReason.startsWith(reason))finalReason=reason+" "+finalReason
-    return Answer(finalSteps.take(3),compare,finalRefs,finalReason,label,r,
-        r.optJSONArray("followup_questions")?.optString(0).orEmpty())
+    val nextQ=r.optJSONArray("followup_questions")?.optString(0).orEmpty()
+    val compare=compIds.isNotEmpty() || markedParts.isNotEmpty() || tags.any{it.contains("代偿")}
+    return Answer(
+        cues=steps,
+        compare=compare,
+        citations=parsedRefs.ifEmpty{e.evidenceFor(step).map(Proof::toCoachCitation)},
+        reason=reason.ifBlank{e.lesson.reason},
+        mode=label,
+        previous=r,
+        question=nextQ,
+        safetyAlert=null,
+        webSources=parsedWeb,
+        webSearchUsed=webUsed,
+        compensatingIds=compIds
+    )
 }

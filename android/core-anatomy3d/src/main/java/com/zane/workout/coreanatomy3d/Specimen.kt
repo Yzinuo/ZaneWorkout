@@ -252,22 +252,40 @@ internal class Specimen(
         val back=points.any { it.zh.contains(Regex("背阔|大圆|小圆|斜方|菱形|臀|半腱|半膜|股二头|腓肠|冈下|三头肌|肩胛冈|比目鱼")) }
         return Pose(x,y,z,if(ids.size==1) 35.0 else 60.0,yaw?.let { Math.toRadians(it.toDouble()) } ?: if(back) Math.PI else .0)
     }
-    fun choose(id:Int?,error:Boolean,peel:Boolean,focus:Boolean,autoReveal:Boolean=true) {
+    fun choose(
+        id:Int?,
+        error:Boolean,
+        peel:Boolean,
+        focus:Boolean,
+        autoReveal:Boolean=true,
+        extraCompensating:Set<Int> = emptySet(),
+        extraDiscomfort:Set<Int> = emptySet()
+    ) {
         marked=id
         val preset=if(error) binding.compare else binding.normal
+        val customMarked=extraCompensating+extraDiscomfort
         if(focus) {
-            val desired=if(moving && motion!=null)moveCamera(motion) else framing(when { id!=null->listOf(id);error->binding.prime+binding.compensation;else->binding.prime },if(id==null)preset.yaw else null)
+            val desired=if(moving && motion!=null)moveCamera(motion) else framing(when {
+                id!=null->listOf(id)
+                error && customMarked.isNotEmpty()->(binding.prime+customMarked).distinct()
+                error->binding.prime+binding.compensation
+                else->binding.prime
+            },if(id==null)preset.yaw else null)
             target=desired.copy(yaw=desired.yaw+2*PI*round((pose.yaw-desired.yaw)/(2*PI)))
         }
         val showDeep=peel || (id!=null && focusDeep(id))
         for((entity,part) in parts) {
             val node=part.node
             val color=when {
-                binding.symptom && !error && node.id==id -> Paper.warning
+                binding.symptom && !error && node.id in extraCompensating -> Paper.warning
+                binding.symptom && !error && node.id in extraDiscomfort -> Paper.assist
+                binding.symptom && !error && customMarked.isEmpty() && node.id==id -> Paper.warning
                 binding.symptom && !error && node.id in binding.prime -> Paper.positive
                 binding.symptom && !error && !part.bone -> Paper.body
                 binding.stretching && node.id in binding.prime -> Paper.positive
-                error && node.id in binding.compensation -> Paper.warning
+                error && node.id in extraCompensating -> Paper.warning
+                error && node.id in extraDiscomfort -> Paper.assist
+                error && customMarked.isEmpty() && node.id in binding.compensation -> Paper.warning
                 error && node.id in binding.prime -> Paper.positive
                 node.id in binding.prime -> Paper.prime
                 !error && node.id in binding.synergist -> Paper.assist
@@ -278,13 +296,13 @@ internal class Specimen(
             // Automatic reveal uses the same exclusion set as the offline depth test.
             // A translucent sheath would still intercept Filament's transparent picks.
             val sheath=moving && node.zh=="腹直肌鞘" && binding.prime.any { nodes[it]?.zh=="腹直肌" }
-            val hidden=node.id!=id && (sheath || (!moving && autoReveal && node.id in preset.fade))
+            val hidden=node.id!=id && node.id !in customMarked && (sheath || (!moving && autoReveal && node.id in preset.fade))
             if(hidden!=part.hidden){
                 val rm=engine.renderableManager
                 rm.setLayerMask(rm.getInstance(entity),0xff,if(hidden)0 else 1)
                 part.hidden=hidden
             }
-            val fade=node.id!=id && !part.bone && showDeep && color==Paper.body &&
+            val fade=node.id!=id && node.id !in customMarked && !part.bone && showDeep && color==Paper.body &&
                 surfaceMuscles.containsMatchIn(node.zh)
             part.material.setDepthWrite(!fade)
             part.material.setParameter("baseColorFactor",Colors.RgbaType.SRGB,

@@ -1,11 +1,9 @@
 package com.zane.workout.coredesignsystem
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -33,6 +31,10 @@ fun VesaliusBodyMap(
     modifier: Modifier = Modifier
 ) {
     val baseColor = if (Paper.dark) Paper.muted.copy(alpha = 0.62f) else Paper.strong.copy(alpha = 0.56f)
+    val baseFilter = remember(baseColor) { ColorFilter.tint(baseColor) }
+    val activeMasks = remember(planned, active, done) {
+        bodyRegionMasks.filter { it.region in planned || it.region in active || it.region in done }
+    }
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf(false to R.drawable.body_front, true to R.drawable.body_back).forEach { (isBack, baseRes) ->
             Box(Modifier.fillMaxHeight().aspectRatio(160f / 346f)) {
@@ -40,30 +42,22 @@ fun VesaliusBodyMap(
                     painter = painterResource(baseRes),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
-                    colorFilter = ColorFilter.tint(baseColor),
+                    colorFilter = baseFilter,
                     modifier = Modifier.fillMaxSize()
                 )
-                bodyRegionMasks.forEach { mask ->
-                    val targetColor = when {
+                activeMasks.forEach { mask ->
+                    val tintColor = when {
                         mask.region in done -> Paper.positive
                         mask.region in active -> Paper.prime
-                        mask.region in planned -> Paper.prime.copy(alpha = 0.30f)
-                        else -> Color.Transparent
+                        else -> Paper.prime.copy(alpha = 0.30f)
                     }
-                    val animatedColor by animateColorAsState(
-                        targetValue = targetColor,
-                        animationSpec = tween(260),
-                        label = "body_${mask.region}_$isBack"
+                    Image(
+                        painter = painterResource(if (isBack) mask.back else mask.front),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        colorFilter = ColorFilter.tint(tintColor),
+                        modifier = Modifier.fillMaxSize()
                     )
-                    if (animatedColor.alpha > 0.01f) {
-                        Image(
-                            painter = painterResource(if (isBack) mask.back else mask.front),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            colorFilter = ColorFilter.tint(animatedColor),
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 }
             }
         }
