@@ -17,6 +17,7 @@ private fun JSONArray.numbers()=List(length()){getInt(it)}
 data class SetLine(val kg:String="",val reps:String="",val done:Boolean=false,val warmup:Boolean=false) : java.io.Serializable {
     val valid get()=kg.toBigDecimalOrNull()?.signum()?.let{it>=0}==true && (reps.toIntOrNull()?:0)>0
     val grams get()=if(done && valid && !warmup) kg.toBigDecimal().movePointRight(3).toLong()*reps.toLong() else 0L
+    fun performance()=if(kg.toBigDecimalOrNull()?.signum()==0)"自重 × $reps" else "$kg kg × $reps"
     fun toggle(reference:SetLine):SetLine {
         if(done)return copy(done=false)
         val filled=SetLine(kg.ifEmpty{reference.kg},reps.ifEmpty{reference.reps},true,warmup)
@@ -36,6 +37,10 @@ data class Lift(val fig:String,val goal:String="8-12",val sets:List<SetLine> = L
     val workingTotal get()=sets.count { !it.warmup }
     val allDone get()=workingTotal>0 && completed==workingTotal
     val written get()=sets.any{it.kg.isNotEmpty() || it.reps.isNotEmpty()}
+    fun trimEmptyTail():Lift {
+        if(completed==0)return this
+        return copy(sets=sets.dropLastWhile{it==SetLine()})
+    }
     fun insertWarmup():Lift {
         val at=sets.indexOfFirst{!it.warmup}.let{if(it<0)sets.size else it}
         return copy(sets=sets.toMutableList().apply{add(at,SetLine(warmup=true))})
@@ -47,7 +52,16 @@ data class Lift(val fig:String,val goal:String="8-12",val sets:List<SetLine> = L
     fun replaceWith(newFig:String)=copy(fig=newFig,sets=sets.map{SetLine(warmup=it.warmup)},targetKg="",targetNote="")
 }
 data class Session(val date:String,val template:String="",val ordinal:Int=0,val title:String="自由训练",
-                   val lifts:List<Lift> = emptyList(),val doneStretches:Set<String> = emptySet()):java.io.Serializable{
+                   val lifts:List<Lift> = emptyList(),val doneStretches:Set<String> = emptySet(),
+                   val ended:Boolean=false):java.io.Serializable{
+    val free get()=template.isBlank() && title=="自由训练" && lifts.none{it.targetNote.isNotBlank() || it.targetKg.isNotBlank()}
+    val finished get()=if(free) ended && count>0 else count>0 && lifts.all{it.allDone}
+    val activeExercises get()=lifts.count{it.completed>0}
+    fun append(lift:Lift)=copy(lifts=lifts+lift,ended=false)
+    fun finishFree():Session {
+        if(!free || count==0)return this
+        return copy(ended=true,lifts=lifts.map{it.trimEmptyTail()})
+    }
     val volume get()=lifts.sumOf { it.sets.sumOf(SetLine::grams) }
     val count get()=lifts.sumOf(Lift::completed)
     fun change(next:Lift)=copy(lifts=lifts.map {if(it.id==next.id)next else it})
@@ -80,7 +94,9 @@ data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<Stri
             if(session.date>=date)continue
             for(lift in session.lifts.asReversed()){
                 if(lift.fig !in result && lift.completed>0){
-                    result[lift.fig]=lift.sets.filter{it.done && !it.warmup}
+                    // Keep holes so a skipped set never shifts a later comparison.
+                    result[lift.fig]=lift.sets.filterNot{it.warmup}.dropLastWhile{!it.done}
+                        .map{if(it.done)it else SetLine()}
                 }
             }
         }
@@ -103,7 +119,7 @@ data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<Stri
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
                 .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items)
-                .put("doneStretches",JSONArray(day.doneStretches.sorted())))
+                .put("ended",day.ended).put("doneStretches",JSONArray(day.doneStretches.sorted())))
         }
         return JSONObject().put("version",1).put("sessions",entries).put("notes",JSONObject(notes))
             .put("customDays",JSONArray(customDays.map{(key,day)->day.toCustomJson(key.first,key.second)}))
@@ -125,7 +141,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         @Volatile private var instance:Training?=null
         fun open(context:Context):Training=instance ?: synchronized(this) {
             instance ?: create(context,Room.databaseBuilder(context.applicationContext,TrainingDb::class.java,"training.db")
-                .addMigrations(TrainingDb.MIGRATION_1_2,TrainingDb.MIGRATION_2_3,TrainingDb.MIGRATION_3_4).build())
+                .addMigrations(TrainingDb.MIGRATION_1_2,TrainingDb.MIGRATION_2_3,TrainingDb.MIGRATION_3_4,TrainingDb.MIGRATION_4_5).build())
                 .also {instance=it}
         }
         fun create(context:Context,db:TrainingDb)=Training(context.applicationContext,db,loadCatalog(context.assets))
@@ -251,7 +267,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         val items=dao.items().groupBy{it.date}
         val sessions=dao.sessions().associate{ d->d.date to Session(d.date,d.template,d.ordinal,d.title,
             items[d.date].orEmpty().map { i->Lift(i.fig,i.goal,logs.getValue(i.id).map{SetLine(it.weight,it.reps,it.done,it.warmup)},i.id,i.targetKg,i.targetNote) },
-            d.doneStretches.split(',').filter{it.isNotEmpty()}.toSet())}
+            d.doneStretches.split(',').filter{it.isNotEmpty()}.toSet(),d.ended)}
         val custom=dao.days().filter{it.code.startsWith(CUSTOM)}.mapNotNull{
             runCatching{parseDay(JSONObject(it.json))}.getOrNull()
         }.toMap()
@@ -340,6 +356,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             // REPLACE cascades to this date's old items. No other date is touched.
             dao.session(WorkoutSession().apply{
                 date=day.date;title=day.title;template=day.template;ordinal=day.ordinal;volumeGrams=day.volume
+                ended=day.ended
                 doneStretches=day.doneStretches.sorted().joinToString(",")
             })
             day.lifts.forEachIndexed { index,lift->
@@ -383,7 +400,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
                 .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items)
-                .put("doneStretches",JSONArray(day.doneStretches.sorted())))
+                .put("ended",day.ended).put("doneStretches",JSONArray(day.doneStretches.sorted())))
         }
         val noteItems=JSONArray()
         current.notes.forEach{(fig,cue)->noteItems.put(JSONObject().put("fig",fig).put("cue",cue))}
@@ -418,7 +435,8 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             }
         }
         return Session(date,o.optString("template"),o.optInt("dayIndex",0),
-            o.optString("title").ifBlank{"自由训练"},lifts,doneStretches)
+            o.optString("title").ifBlank{"自由训练"},lifts,doneStretches,
+            o.optBoolean("ended",state.value.days[date]?.let{it.ended && it.lifts.map(Lift::id)==lifts.map(Lift::id)} ?: false))
     }
     @Synchronized fun mergeRemote(sessions:List<Session>,notesMap:Map<String,String>):Int {
         val old=state.value
@@ -509,7 +527,7 @@ fun Session.regionBreakdown(exercises:Map<String,Exercise>):List<RegionSummary>{
                 region=region,
                 sessions=1,
                 completedSets=items.sumOf(Lift::completed),
-                plannedSets=items.sumOf{it.sets.size},
+                plannedSets=items.sumOf{it.workingTotal},
                 liftCount=items.size,
                 volumeGrams=items.sumOf{it.sets.sumOf(SetLine::grams)}
             )

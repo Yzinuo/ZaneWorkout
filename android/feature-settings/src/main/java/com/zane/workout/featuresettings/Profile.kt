@@ -45,7 +45,7 @@ import kotlin.math.PI
     val currentMonth=YearMonth.from(today)
     var profileTab by rememberSaveable{mutableIntStateOf(0)} // 0=数据趋势 1=日历记录
     var period by rememberSaveable{mutableStateOf("1M")}
-    var trendFig by rememberSaveable{mutableStateOf("")} // "" = 总容量
+    var trendFig by rememberSaveable{mutableStateOf("")} // "" = 正式组数
     var month by rememberSaveable{mutableStateOf(currentMonth.toString())}
     val ym=YearMonth.parse(month)
     val canNext=ym<currentMonth
@@ -266,14 +266,14 @@ import kotlin.math.PI
             if(profileTab==0){
                 val activeFig=if(trendFig.isNotEmpty() && trendFig in loggedFigs) trendFig else ""
 
-                // Metric scope pills (hide lone "总容量" pill when there are no logged exercises)
+                // Metric scope pills (hide lone "正式组数" pill when there are no logged exercises)
                 if(loggedFigs.isNotEmpty()){
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                             .padding(horizontal=Paper.gutter,vertical=2.dp),
                         horizontalArrangement=Arrangement.spacedBy(8.dp)
                     ){
-                        Chip("总容量",activeFig.isEmpty()){trendFig=""}
+                        Chip("正式组数",activeFig.isEmpty()){trendFig=""}
                         loggedFigs.forEach{fig->
                             val ex=t.exercises[fig] ?: return@forEach
                             Chip(ex.zh,activeFig==fig){trendFig=fig}
@@ -282,7 +282,7 @@ import kotlin.math.PI
                 }
 
                 if(activeFig.isEmpty()){
-                    // Total volume mode
+                    // Completed working sets per training day
                     val doneSessions=remember(d.history,cutoff,today){
                         d.history.filter{s->
                             s.count>0 && runCatching{LocalDate.parse(s.date)}.getOrNull()?.let{dt->
@@ -290,9 +290,8 @@ import kotlin.math.PI
                             }==true
                         }.sortedBy{it.date}
                     }
-                    val totalVolGrams=doneSessions.sumOf{it.volume}
                     val totalSets=doneSessions.sumOf{it.count}
-                    val avgVolGrams=if(doneSessions.isNotEmpty()) totalVolGrams/doneSessions.size else 0L
+                    val average=if(doneSessions.isEmpty())"—" else String.format(Locale.US,"%.1f",totalSets.toDouble()/doneSessions.size)
                     val spanWeeks=remember(doneSessions,period,today){
                         when(period){
                             "1W" -> 1.0
@@ -307,20 +306,20 @@ import kotlin.math.PI
                     }
                     val freqText=String.format(Locale.US,"%.1f",doneSessions.size/spanWeeks)
                     val chartPts=remember(doneSessions){
-                        doneSessions.map{s->s.date.takeLast(5) to (s.volume/1000f)}
+                        doneSessions.map{s->s.date.takeLast(5) to s.count.toFloat()}
                     }
 
                     // Hero figure directly on cream canvas
                     Column(Modifier.padding(horizontal=Paper.gutter)){
                         Text(
-                            when(period){"1W"->"近 7 日总容量";"1M"->"近 30 日总容量";"3M"->"近 90 日总容量";else->"累计总容量"},
+                            when(period){"1W"->"近 7 日正式组数";"1M"->"近 30 日正式组数";"3M"->"近 90 日正式组数";else->"累计正式组数"},
                             style=Paper.caption,
                             color=Paper.muted
                         )
                         Spacer(Modifier.height(2.dp))
                         Row{
-                            Text(kgText(totalVolGrams),style=Paper.heroStat.copy(fontSize=40.sp,lineHeight=44.sp),color=Paper.ink,modifier=Modifier.alignByBaseline())
-                            Text(" kg",style=Paper.subtitle,color=Paper.tertiary,modifier=Modifier.padding(start=4.dp).alignByBaseline())
+                            Text(totalSets.toString(),style=Paper.heroStat.copy(fontSize=40.sp,lineHeight=44.sp),color=Paper.ink,modifier=Modifier.alignByBaseline())
+                            Text(" 组",style=Paper.subtitle,color=Paper.tertiary,modifier=Modifier.padding(start=4.dp).alignByBaseline())
                         }
                     }
 
@@ -335,7 +334,7 @@ import kotlin.math.PI
                             }
                         }
                     } else {
-                        SmoothAreaChart(points=chartPts,unit="kg")
+                        SmoothAreaChart(points=chartPts,unit="组")
                     }
 
                     // Period selector strip below chart (Reference #2 rhythm)
@@ -352,10 +351,10 @@ import kotlin.math.PI
                         SectionEyebrow("统计概览",modifier=Modifier.padding(top=4.dp))
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                             StatCard("${doneSessions.size}","训练天数",Modifier.weight(1f))
-                            StatCard("$totalSets","完成组数",Modifier.weight(1f))
+                            StatCard("${doneSessions.flatMap{it.lifts}.filter{it.completed>0}.distinctBy{it.fig}.size}","练过的动作",Modifier.weight(1f))
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            StatCard(kgText(avgVolGrams),"均次容量 (kg)",Modifier.weight(1f))
+                            StatCard(average,"平均每次组数",Modifier.weight(1f))
                             StatCard(freqText,"每周频率 (天/周)",Modifier.weight(1f))
                         }
                     }
@@ -589,7 +588,7 @@ import kotlin.math.PI
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Text(shortDate,style=Paper.subtitle,color=Paper.ink)
                                         Spacer(Modifier.width(8.dp))
-                                        Text("${kgText(selectedRecord.volume)} kg",style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.positive)
+                                        Text("${selectedRecord.count} 组",style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.positive)
                                     }
                                     if(regions.isNotEmpty()){
                                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -745,11 +744,11 @@ import kotlin.math.PI
                                     Spacer(Modifier.width(10.dp))
                                     Column(horizontalAlignment=Alignment.End){
                                         Text(
-                                            "${kgText(sess.volume)} kg",
+                                            "${sess.count} 组",
                                             style=Paper.number.copy(fontSize=14.sp,fontWeight=FontWeight.SemiBold),
                                             color=if(sess.count>0) Paper.ink else Paper.muted
                                         )
-                                        Text("${sess.lifts.size} 项",style=Paper.micro,color=Paper.tertiary)
+                                        Text("${sess.activeExercises} 项",style=Paper.micro,color=Paper.tertiary)
                                     }
                                     Spacer(Modifier.width(6.dp))
                                     Text("›",style=Paper.title,color=Paper.tick)

@@ -9,6 +9,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrainingTest {
+    @Test fun manualFinishSurvivesReopeningAndBackup(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="free-training-"+UUID.randomUUID()
+        fun open()=Training.create(ctx,Room.databaseBuilder(ctx,TrainingDb::class.java,name).build())
+        var t=open()
+        try{
+            val work=SetLine("60","8",done=true)
+            val warmup=work.copy(warmup=true)
+            val lift=Lift(t.exercises.keys.first(),sets=listOf(warmup,work,SetLine(),SetLine()))
+            val day=Session("2026-12-02",lifts=listOf(lift))
+            assertFalse(day.change(lift.trimEmptyTail()).finished)
+            val saved=day.finishFree()
+            assertEquals(listOf(warmup,work),saved.lifts.single().sets)
+            assertEquals(1,saved.count)
+            assertTrue(saved.finished)
+            assertFalse(saved.append(Lift(lift.fig)).finished)
+            assertTrue(day.copy(template="fixed",lifts=listOf(lift.trimEmptyTail())).finished)
+            t.edit(saved)
+            t.closeForTest()
+            t=open()
+            assertEquals(saved,t.diary.value.days[day.date])
+            val json=t.diary.value.export(t.book)
+            t.deleteSession(day.date)
+            t.importDiaryJson(json)
+            assertEquals(saved,t.diary.value.days[day.date])
+            assertTrue(t.reuseSessionToToday(day.date))
+            assertFalse(t.diary.value.today.finished)
+        } finally {
+            t.closeForTest()
+            ctx.deleteDatabase(name)
+        }
+    }
+
     @Test fun offlineRoundTripAndTargets(){
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val name="training-test-"+UUID.randomUUID()

@@ -39,6 +39,12 @@ import java.math.BigDecimal
     restRunning:Boolean,
     onCycleRestTarget:()->Unit,
     onResetRest:()->Unit,
+    onStopRest:()->Unit,
+    enableAlerts:(()->Unit)?,
+    free:Boolean,
+    finished:Boolean,
+    onFinish:()->Unit,
+    onAddNext:()->Unit,
     onBack:()->Unit,
     change:((Lift)->Lift)->Unit,
     view:(Boolean)->Unit,
@@ -76,11 +82,11 @@ import java.math.BigDecimal
         val workingOrd=lift.sets.take(i).count{!it.warmup}
         val s=lift.sets[i]
         val earlierDone=if(!s.warmup) lift.sets.take(i).lastOrNull{it.done && !it.warmup} else null
-        val prevWorking=if(!s.warmup) previous.getOrNull(workingOrd) else null
+        val prevWorking=if(!s.warmup) previous.getOrNull(workingOrd)?.takeIf{it.done} else null
         val aiTarget=if(!s.warmup && lift.targetKg.isNotBlank()){
             SetLine(lift.targetKg, lift.goal.substringBefore('-').trim().ifBlank{"8"})
         } else null
-        val prior=if(s.warmup) null else earlierDone ?: aiTarget ?: prevWorking ?: previous.lastOrNull()
+        val prior=if(s.warmup) null else earlierDone ?: aiTarget ?: prevWorking
         return prior ?: SetLine(if(e.equipment in listOf("自重","单杠"))"0" else "","")
     }
 
@@ -128,7 +134,7 @@ import java.math.BigDecimal
             }
             if(restRunning){
                 Row(
-                    Modifier.height(38.dp)
+                    Modifier.heightIn(min=48.dp)
                         .clip(Paper.pill)
                         .background(if(reached) Paper.warnFill else Paper.tint)
                         .clickable(onClick=onCycleRestTarget)
@@ -200,8 +206,13 @@ import java.math.BigDecimal
             ){
                 Chip("3D 解剖",textColor=Paper.ink){view(false)}
                 AiBadge("AI 纠偏",outlined=true){coach(e.fig)}
-                if(!restRunning && !allDone){
-                    Chip("开始计时",textColor=Paper.muted){onResetRest()}
+                if(restRunning){
+                    Chip("结束休息",textColor=Paper.muted,onClick=onStopRest)
+                } else if(!finished){
+                    Chip("开始休息",textColor=Paper.muted,onClick=onResetRest)
+                }
+                if(enableAlerts!=null && restRunning){
+                    Chip("开启休息通知",textColor=Paper.positive,onClick=enableAlerts)
                 }
                 Chip("＋ 热身",textColor=Paper.brass){change{it.insertWarmup()}}
             }
@@ -262,16 +273,16 @@ import java.math.BigDecimal
                     Text("kg",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.weight(1f))
                     Spacer(Modifier.width(10.dp))
                     Text("次",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.weight(0.84f))
-                    Text("完成",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.width(44.dp))
+                    Text("完成",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.width(48.dp))
                 }
 
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                     var workingOrd=0
                     lift.sets.forEachIndexed { i,s->
                         val ord=if(s.warmup) -1 else workingOrd++
-                        val prevWorking=if(ord>=0) previous.getOrNull(ord) else null
+                        val prevWorking=if(ord>=0) previous.getOrNull(ord)?.takeIf{it.done} else null
                         val hint=hintForIndex(i)
-                        val isPr=s.done && !s.warmup && prevWorking!=null && prevWorking.grams>0L && s.grams>prevWorking.grams
+                        val isPr=s.done && !s.warmup && prevWorking!=null && s.kg.toBigDecimal().compareTo(prevWorking.kg.toBigDecimal())==0 && s.reps.toInt()>prevWorking.reps.toInt()
                         val isCurrentSet=!allDone && i==firstPendingIdx
                         val isRowActive=activeSetIdx==i
                         val rowBg=when{
@@ -400,7 +411,7 @@ import java.math.BigDecimal
                                     ){activeSetIdx=i;activeField=1}
                                 }
                                 Box(
-                                    Modifier.width(44.dp).heightIn(min=48.dp)
+                                    Modifier.width(48.dp).heightIn(min=48.dp)
                                         .semantics{
                                             contentDescription="第${i+1}组完成"
                                             role=Role.Checkbox
@@ -495,7 +506,7 @@ import java.math.BigDecimal
                                     }
                                     if(lift.sets.size>1){
                                         Box(
-                                            Modifier.height(38.dp).clip(Paper.pill)
+                                            Modifier.heightIn(min=48.dp).clip(Paper.pill)
                                                 .background(Paper.warnFill)
                                                 .clickable{activeSetIdx=-1;activeField=-1;removeSet(i)}
                                                 .padding(horizontal=9.dp),
@@ -510,9 +521,17 @@ import java.math.BigDecimal
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
-                    QuietAction("＋ 添加一组",color=Paper.ink,align=Alignment.Center){
-                        change{it.copy(sets=it.sets+SetLine())}
+                if(!free || !allDone){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                        QuietAction("＋ 添加一组",color=Paper.ink,align=Alignment.Center){
+                            change{it.copy(sets=it.sets+SetLine())}
+                        }
+                        if(free && !finished && lift.completed>0 && lift.trimEmptyTail().allDone){
+                            QuietAction("结束本动作",color=Paper.ink){
+                                focus.clearFocus()
+                                change{it.trimEmptyTail()}
+                            }
+                        }
                     }
                 }
             }
@@ -539,6 +558,14 @@ import java.math.BigDecimal
                 }
             }
             when{
+                free && allDone -> {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                        QuietAction("再来一组",color=Paper.ink){change{it.copy(sets=it.sets+SetLine())}}
+                        if(!finished)QuietAction("结束训练",color=Paper.ink,onClick=onFinish)
+                    }
+                    if(finished)PrimaryAction("返回今日训练",Modifier.fillMaxWidth(),onClick=onBack)
+                    else PrimaryAction("添加下个动作",Modifier.fillMaxWidth(),onClick=onAddNext)
+                }
                 firstPendingIdx>=0 -> {
                     val s=lift.sets[firstPendingIdx]
                     val hint=hintForIndex(firstPendingIdx)

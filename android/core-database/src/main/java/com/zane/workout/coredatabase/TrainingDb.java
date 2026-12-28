@@ -6,7 +6,7 @@ import java.util.List;
 import static com.zane.workout.coredatabase.TrainingDb.*;
 
 @Database(entities={WorkoutTemplate.class, WorkoutTemplateDay.class, ExerciseRecord.class, StretchRecord.class,
-        WorkoutSession.class, WorkoutExerciseItem.class, WorkoutSetLog.class, ExercisePersonalNote.class},version=4)
+        WorkoutSession.class, WorkoutExerciseItem.class, WorkoutSetLog.class, ExercisePersonalNote.class},version=5)
 public abstract class TrainingDb extends RoomDatabase {
     public static final androidx.room.migration.Migration MIGRATION_1_2 =
             new androidx.room.migration.Migration(1, 2) {
@@ -25,6 +25,12 @@ public abstract class TrainingDb extends RoomDatabase {
                 @Override public void migrate(@NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
                     db.execSQL("ALTER TABLE WorkoutExerciseItem ADD COLUMN targetKg TEXT NOT NULL DEFAULT ''");
                     db.execSQL("ALTER TABLE WorkoutExerciseItem ADD COLUMN targetNote TEXT NOT NULL DEFAULT ''");
+                }
+            };
+    public static final androidx.room.migration.Migration MIGRATION_4_5 =
+            new androidx.room.migration.Migration(4, 5) {
+                @Override public void migrate(@NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
+                    db.execSQL("ALTER TABLE WorkoutSession ADD COLUMN ended INTEGER NOT NULL DEFAULT 0");
                 }
             };
     @Entity public static class WorkoutTemplate {
@@ -49,6 +55,7 @@ public abstract class TrainingDb extends RoomDatabase {
         public String template, title;
         public int ordinal;
         public long volumeGrams;
+        @ColumnInfo(defaultValue="0") public boolean ended;
         @NonNull public String doneStretches="";
     }
     @Entity(foreignKeys=@ForeignKey(entity=WorkoutSession.class,parentColumns="date",childColumns="date",

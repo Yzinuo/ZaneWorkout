@@ -44,6 +44,7 @@ import java.time.LocalDate
     } else date
     val session=d.days[date]
     val isToday=date==d.date
+    val comparison=remember(d,date){if(isToday)d else d.copy(date=date)}
 
     Column(Modifier.fillMaxSize().background(Paper.canvas)){
         Row(
@@ -100,7 +101,6 @@ import java.time.LocalDate
             return@Column
         }
 
-        val totalSets=session.lifts.sumOf{it.workingTotal}
         val regions=remember(session,t.exercises){session.regionBreakdown(t.exercises)}
         val primeSummary=remember(session,t.book.sex){
             val active=session.lifts.filter{it.completed>0}.ifEmpty{session.lifts}
@@ -126,9 +126,9 @@ import java.time.LocalDate
                     horizontalArrangement=Arrangement.SpaceBetween
                 ){
                     Row(Modifier.alignByBaseline()){
-                        Text(kgText(session.volume),style=Paper.heroStat.copy(fontSize=34.sp,lineHeight=38.sp),
+                        Text(session.count.toString(),style=Paper.heroStat.copy(fontSize=34.sp,lineHeight=38.sp),
                             color=Paper.ink,modifier=Modifier.alignByBaseline())
-                        Text(" kg",style=Paper.micro,color=Paper.tertiary,modifier=Modifier.alignByBaseline())
+                        Text(" 正式组",style=Paper.micro,color=Paper.tertiary,modifier=Modifier.alignByBaseline())
                     }
                     Box(
                         Modifier.clip(Paper.pill)
@@ -136,7 +136,7 @@ import java.time.LocalDate
                             .padding(horizontal=11.dp,vertical=5.dp)
                     ){
                         Text(
-                            "${session.count} / $totalSets 组 · ${session.lifts.size} 项",
+                            "${session.activeExercises} 个动作已练",
                             style=Paper.number.copy(fontSize=12.sp,fontWeight=FontWeight.SemiBold),
                             color=if(session.count>0) Paper.positive else Paper.muted
                         )
@@ -180,18 +180,18 @@ import java.time.LocalDate
 
             if(editing){
                 session.lifts.forEach{lift->
-                    LiftDetailBlock(t,d,lift,editing=true,onChange={f->editLift(lift,f)},onOpenExercise=onOpenExercise)
+                    LiftDetailBlock(t,comparison,lift,editing=true,onChange={f->editLift(lift,f)},onOpenExercise=onOpenExercise)
                 }
             } else {
                 completedLifts.forEach{lift->
-                    LiftDetailBlock(t,d,lift,editing=false,onChange={},onOpenExercise=onOpenExercise)
+                    LiftDetailBlock(t,comparison,lift,editing=false,onChange={},onOpenExercise=onOpenExercise)
                 }
                 if(pendingLifts.isNotEmpty()){
                     if(completedLifts.isNotEmpty()){
                         SectionEyebrow("未完成项",modifier=Modifier.padding(top=4.dp))
                     }
                     pendingLifts.forEach{lift->
-                        LiftDetailBlock(t,d,lift,editing=false,onChange={},onOpenExercise=onOpenExercise)
+                        LiftDetailBlock(t,comparison,lift,editing=false,onChange={},onOpenExercise=onOpenExercise)
                     }
                 }
             }
@@ -275,7 +275,7 @@ import java.time.LocalDate
 ){
     val e=t.exercises[lift.fig] ?: return
     val doneLift=lift.completed>0
-    val liftVol=lift.sets.sumOf(SetLine::grams)
+    val previous=d.last(lift.fig)
     val cue=d.notes[lift.fig].orEmpty()
 
     StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(16.dp)){
@@ -296,15 +296,7 @@ import java.time.LocalDate
                 maxLines=1,
                 overflow=TextOverflow.Ellipsis
             )
-            if(liftVol>0L){
-                Text(
-                    "${kgText(liftVol)} kg",
-                    style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),
-                    color=if(doneLift) Paper.ink else Paper.tick
-                )
-                Spacer(Modifier.width(8.dp))
-            }
-            Text("${lift.completed}/${lift.workingTotal}",style=Paper.micro,color=Paper.muted)
+            Text("${lift.completed} 组",style=Paper.micro,color=Paper.muted)
             Spacer(Modifier.width(4.dp))
             Text("›",style=Paper.title,color=Paper.tick)
         }
@@ -382,7 +374,8 @@ import java.time.LocalDate
                         }
                     }
                 } else {
-                    val body=if(s.kg.isNotBlank() || s.reps.isNotBlank())"${s.kg.ifBlank{"—"}} × ${s.reps.ifBlank{"—"}}" else "— × —"
+                    val prev=if(s.done && !s.warmup)previous.getOrNull(ord-1)?.takeIf{it.done} else null
+                    val body=if(s.valid)s.performance() else if(s.kg.isNotBlank() || s.reps.isNotBlank())"${s.kg.ifBlank{"—"}} × ${s.reps.ifBlank{"—"}}" else "— × —"
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .background(if(s.done && !s.warmup) Paper.tint.copy(alpha=0.55f) else Paper.canvas)
@@ -396,6 +389,10 @@ import java.time.LocalDate
                             color=if(s.done && s.warmup) Paper.brass else if(s.done) Paper.ink else Paper.muted,
                             modifier=Modifier.weight(1f)
                         )
+                        if(prev!=null){
+                            Text("上次 ${prev.performance()}",style=Paper.micro,color=Paper.muted,
+                                modifier=Modifier.weight(1f))
+                        }
                         if(s.done){
                             Text(
                                 "✓",

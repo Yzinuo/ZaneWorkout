@@ -1,11 +1,6 @@
 package com.zane.workout.featureworkout
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -63,7 +58,10 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
     restTargetSec:Int=90,
     restRunning:Boolean=false,
     onCycleRestTarget:()->Unit={},
-    onRestStart:()->Unit={},
+    onRestStart:(String)->Unit={},
+    enableAlerts:(()->Unit)?=null,
+    restDestination:String?=null,
+    onDestinationOpened:()->Unit={},
     onRestClear:()->Unit={},
     onInlineRestVisible:(Boolean)->Unit={},
     open:(String,Boolean)->Unit
@@ -88,6 +86,16 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
     var jump by remember {mutableIntStateOf(-1)}
     var focusedLiftId by rememberSaveable(d.date){mutableStateOf<String?>(null)}
 
+    LaunchedEffect(restDestination){
+        if(restDestination!=null){
+            if(day.lifts.any{it.id==restDestination}){
+                focusedLiftId=restDestination
+                modal=""
+                ask=null
+            }
+            onDestinationOpened()
+        }
+    }
     val focusedLift=day.lifts.find{it.id==focusedLiftId}
     LaunchedEffect(focusedLift!=null){
         onInlineRestVisible(focusedLift!=null)
@@ -100,21 +108,9 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
     val plans=t.plans
     val plan=plans.find{it.code==day.template}
     val totalSets=day.lifts.sumOf{it.workingTotal}
-    val allWorkoutDone=day.lifts.isNotEmpty() && totalSets>0 && day.count==totalSets
-
-    val canonicalOrder=listOf("胸","背","肩","腿","臀","手臂","核心")
-    val regionGroups=remember(day.lifts,t.exercises){
-        day.lifts.groupBy{t.exercises[it.fig]?.region.orEmpty()}.filterKeys{it.isNotEmpty()}
-    }
-    val plannedRegions=regionGroups.keys.sortedBy{canonicalOrder.indexOf(it).let{i->if(i<0)99 else i}}
-    val doneRegions=remember(regionGroups){
-        regionGroups.filterValues{listL->listL.isNotEmpty() && listL.all{it.allDone}}.keys
-    }
-    val activeRegions=remember(regionGroups,doneRegions){
-        regionGroups.filter{(r,listL)->r !in doneRegions && listL.any{it.completed>0}}.keys
-    }
-    val spotlightLiftId=day.lifts.firstOrNull{it.workingTotal>0 && !it.allDone}?.id
-    val volumeText=kgText(day.volume)
+    val allWorkoutDone=day.finished
+    val regions=remember(day){day.regionBreakdown(t.exercises)}
+    val spotlightLiftId=if(allWorkoutDone)null else day.lifts.firstOrNull{it.workingTotal>0 && !it.allDone}?.id
     val progressRatio=if(totalSets>0)(day.count.toFloat()/totalSets).coerceIn(0f,1f) else 0f
 
     fun close(){modal="";target="";selected="";draft=null}
@@ -129,7 +125,7 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
     fun apply(next:Session){
         val action={
             if(next.template.isNotBlank())t.book.activePlan=next.template
-            if(next.lifts.isEmpty())onRestClear()
+            onRestClear()
             focusedLiftId=null
             save(next)
             jump=0
@@ -137,12 +133,21 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
         if(day.lifts.isEmpty())action()
         else check("替换今日清单？现有 ${day.lifts.size} 个动作、${day.count} 组记录将被清除。",action)
     }
+    fun finishTraining(){
+        val latest=t.diary.value.today
+        if(latest.free && latest.count>0){
+            onRestClear()
+            save(latest.finishFree())
+            focusedLiftId=null
+            jump=0
+        }
+    }
     fun pick(e:Exercise){
         val old=day.lifts.find{it.id==target}
         if(old==null){
             val created=Lift(e.fig)
-            save(day.copy(lifts=day.lifts+created))
-            jump=day.lifts.size+1
+            save(day.append(created))
+            if(day.free)focusedLiftId=created.id else jump=day.lifts.size+1
         }else{
             val action={save(day.change(old.replaceWith(e.fig)))}
             if(old.written)check("替换这个动作会清除它的组记录。要继续吗？",action) else action()
@@ -166,14 +171,14 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
         val prevDate=runCatching{LocalDate.parse(d.date).minusDays(1).toString()}.getOrNull()
         if(hour in 0..4 && prevDate!=null){
             val sess=d.days[prevDate]
-            if(sess!=null && sess.lifts.isNotEmpty() && sess.count<sess.lifts.sumOf{it.workingTotal}) sess else null
+            if(sess!=null && sess.lifts.isNotEmpty() && !sess.finished) sess else null
         } else null
     }
 
     if(focusedLift!=null){
         val fIdx=day.lifts.indexOfFirst{it.id==focusedLift.id}
         val fe=t.exercises.getValue(focusedLift.fig)
-        val reference=remember(focusedLift.fig,d.date){d.last(focusedLift.fig)}
+        val reference=d.last(focusedLift.fig)
         val nextPending=day.lifts.firstOrNull{it.id!=focusedLift.id && it.workingTotal>0 && !it.allDone}
         val nextPendingName=nextPending?.let{t.exercises[it.fig]?.zh}
         BackHandler{focusedLiftId=null}
@@ -186,11 +191,23 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
             restTargetSec=restTargetSec,
             restRunning=restRunning,
             onCycleRestTarget=onCycleRestTarget,
-            onResetRest=onRestStart,
+            onResetRest={onRestStart(focusedLift.id)},
+            onStopRest=onRestClear,
+            enableAlerts=enableAlerts,
+            free=day.free,
+            finished=day.finished,
+            onFinish=::finishTraining,
+            onAddNext={modal="pick"},
             onBack={focus.clearFocus();focusedLiftId=null},
             change={transform->
                 val latest=t.diary.value.days[day.date]?:day
-                latest.lifts.find{it.id==focusedLift.id}?.let { t.edit(latest.change(transform(it))) }
+                latest.lifts.find{it.id==focusedLift.id}?.let { old->
+                    val updated=transform(old)
+                    val next=latest.change(updated)
+                    if(updated.completed<old.completed)onRestClear()
+                    t.edit(if(updated.completed!=old.completed || updated.workingTotal>old.workingTotal)
+                        next.copy(ended=false) else next)
+                }
             },
             view={focus.clearFocus();open(fe.fig,it)},
             replace={target=focusedLift.id;modal="pick"},
@@ -215,8 +232,7 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
             onMoveDown=if(fIdx in 0 until day.lifts.lastIndex) ({moveLift(fIdx,1)}) else null,
             onSetChecked={
                 val latest=t.diary.value.days[day.date]?:day
-                val latTotal=latest.lifts.sumOf{it.workingTotal}
-                if(latTotal>0 && latest.count==latTotal)onRestClear() else onRestStart()
+                if(latest.finished)onRestClear() else onRestStart(focusedLift.id)
             },
             nextPendingLiftId=nextPending?.id,
             nextPendingLiftName=nextPendingName,
@@ -242,14 +258,15 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                 Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Text(eyebrow,style=Paper.eyebrow,color=Paper.tertiary,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(day.lifts.isEmpty()){
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Text("今日训练",style=Paper.display,modifier=Modifier.weight(1f))
-                            OutlineAction("＋ 添加动作"){modal="pick"}
-                        }
+                        Text("今日训练",style=Paper.display)
+                        Spacer(Modifier.height(8.dp))
+                        PrimaryAction("立即开始锻炼",Modifier.fillMaxWidth()){modal="pick"}
+                        Text("自由训练 · 选一个动作就能开始，随时加练",style=Paper.caption,color=Paper.muted,
+                            modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=4.dp))
                     } else {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text(
-                                if(plan!=null)"D${day.ordinal+1} ${day.title}" else "自由训练",
+                                if(plan!=null)"D${day.ordinal+1} ${day.title}" else day.title,
                                 style=Paper.display.copy(fontSize=if(day.title.length>8)21.sp else 25.sp),
                                 modifier=Modifier.weight(1f),
                                 maxLines=2,
@@ -274,103 +291,39 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                             verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.SpaceBetween
                         ){
-                            Row(Modifier.alignByBaseline()){
-                                Text(volumeText,style=Paper.heroStat,color=Paper.ink,modifier=Modifier.alignByBaseline())
-                                Text(" kg",style=Paper.micro,color=Paper.tertiary,modifier=Modifier.alignByBaseline())
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Text(day.count.toString(),style=Paper.heroStat,color=Paper.ink)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if(day.free)"组已完成" else "/ $totalSets 组",style=Paper.label,color=Paper.muted)
                             }
-                            Box(
-                                Modifier.clip(Paper.pill)
-                                    .background(if(day.count>0) Paper.tint else Paper.inset)
-                                    .padding(horizontal=12.dp,vertical=6.dp)
-                            ){
-                                Text(
-                                    "${day.count} / $totalSets 组",
-                                    style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),
-                                    color=if(day.count>0) Paper.positive else Paper.muted
-                                )
+                            Text(if(allWorkoutDone)"今日完训" else "${day.activeExercises} 个动作已练",
+                                style=Paper.label,color=if(day.count>0)Paper.positive else Paper.muted)
+                        }
+                        if(!day.free){
+                            Spacer(Modifier.height(10.dp))
+                            Box(Modifier.fillMaxWidth().height(7.dp).clip(Paper.pill).background(Paper.inset)){
+                                Box(Modifier.fillMaxWidth(progressRatio).fillMaxHeight()
+                                    .background(if(allWorkoutDone) Paper.positive else Paper.chartLine))
                             }
                         }
-                        Spacer(Modifier.height(14.dp))
-                        Box(Modifier.fillMaxWidth().height(7.dp).clip(Paper.pill).background(Paper.inset)){
-                            Box(
-                                Modifier.fillMaxWidth(progressRatio)
-                                    .fillMaxHeight()
-                                    .clip(Paper.pill)
-                                    .background(if(allWorkoutDone) Paper.positive else Paper.chartLine)
-                            )
-                        }
-                        if(plannedRegions.isNotEmpty()){
+                        if(regions.isNotEmpty()){
                             Spacer(Modifier.height(12.dp))
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement=Arrangement.spacedBy(8.dp),
-                                verticalAlignment=Alignment.CenterVertically
-                            ){
-                                plannedRegions.forEach{ region->
-                                    val isDone=region in doneRegions
-                                    val isActive=region in activeRegions
-                                    val dotColor=when{
-                                        isDone -> Paper.positive
-                                        isActive -> Paper.prime
-                                        else -> Paper.tick
-                                    }
-                                    Row(
-                                        Modifier.clip(Paper.pill)
-                                            .background(if(isDone) Paper.tint else Paper.inset)
-                                            .padding(horizontal=10.dp,vertical=4.dp),
-                                        verticalAlignment=Alignment.CenterVertically
-                                    ){
-                                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                                regions.forEach{r->
+                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(if(r.completedSets>0)Paper.positive else Paper.tick))
                                         Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            region,
-                                            style=Paper.caption.copy(
-                                                fontSize=12.sp,
-                                                fontWeight=if(isDone || isActive) FontWeight.SemiBold else FontWeight.Normal
-                                            ),
-                                            color=if(isDone) Paper.positive else if(isActive) Paper.ink else Paper.muted
-                                        )
+                                        Text(if(r.completedSets>0)"${r.region} ${r.completedSets} 组" else r.region,
+                                            style=Paper.label,color=Paper.muted)
                                     }
                                 }
                             }
                         }
-                    }
-                    AnimatedVisibility(
-                        visible=allWorkoutDone,
-                        enter=expandVertically()+fadeIn(),
-                        exit=shrinkVertically()+fadeOut()
-                    ){
-                        StudioCard(
-                            modifier=Modifier.fillMaxWidth().padding(top=12.dp),
-                            containerColor=Paper.tint,
-                            elevation=0.dp
-                        ){
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                Box(
-                                    Modifier.size(38.dp).clip(CircleShape).background(Paper.positive),
-                                    contentAlignment=Alignment.Center
-                                ){
-                                    Canvas(Modifier.size(16.dp)){
-                                        val sw=2.4.dp.toPx()
-                                        drawLine(Color.White,Offset(size.width*.14f,size.height*.52f),Offset(size.width*.42f,size.height*.8f),sw,StrokeCap.Round)
-                                        drawLine(Color.White,Offset(size.width*.42f,size.height*.8f),Offset(size.width*.88f,size.height*.22f),sw,StrokeCap.Round)
-                                    }
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)){
-                                    Text("今日完训",style=Paper.subtitle,color=Paper.positive)
-                                    Text(
-                                        "${kgText(day.volume)} kg · $totalSets 组",
-                                        style=Paper.number.copy(fontSize=12.5.sp),
-                                        color=Paper.muted,
-                                        modifier=Modifier.padding(top=1.dp)
-                                    )
-                                }
-                                if(matches.isNotEmpty()){
-                                    OutlineAction("去拉伸 ↓",selected=true,activeColor=Paper.positive){
-                                        scope.launch{list.animateScrollToItem(day.lifts.size+2)}
-                                    }
-                                }
+                        if(allWorkoutDone && matches.isNotEmpty()){
+                            Spacer(Modifier.height(8.dp))
+                            OutlineAction("去拉伸 ↓",activeColor=Paper.positive){
+                                scope.launch{list.animateScrollToItem(day.lifts.size+4)}
                             }
                         }
                     }
@@ -473,22 +426,23 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
 
             if(day.lifts.isNotEmpty()){
                 item(key="lifts_eyebrow"){
-                    SectionEyebrow("今日动作","${day.lifts.count{it.allDone}} / ${day.lifts.size} 完成",modifier=Modifier.padding(top=4.dp))
+                    SectionEyebrow("今日动作",if(day.free)"" else "${day.lifts.count{it.allDone}} / ${day.lifts.size} 完成",modifier=Modifier.padding(top=4.dp))
                 }
             }
 
             itemsIndexed(day.lifts,key={_,it->it.id}){_,lift->
                 val e=t.exercises.getValue(lift.fig)
-                val reference=remember(lift.fig,d.date){d.last(lift.fig)}
+                val reference=d.last(lift.fig)
                 val plateRes=plateLookup(e.fig)
                 val allDone=lift.allDone
                 val isSpotlight=lift.id==spotlightLiftId && !allDone
-                val bestDone=lift.sets.filter{it.done && !it.warmup && it.valid}.maxByOrNull{it.grams}
-                val prevSample=reference.lastOrNull{it.kg.isNotEmpty() && it.reps.isNotEmpty()}
+                val working=lift.sets.filterNot{it.warmup}
+                val lastIndex=working.indexOfLast{it.done}
+                val previous=reference.getOrNull(lastIndex.coerceAtLeast(0))?.takeIf{it.done}
                 val statHint=when{
-                    bestDone!=null -> "${bestDone.kg}kg × ${bestDone.reps}"
-                    lift.targetKg.isNotBlank() -> "推荐 ${lift.targetKg}kg · 目标 ${lift.goal} 次"
-                    prevSample!=null -> "上次 ${prevSample.kg}kg × ${prevSample.reps}"
+                    lastIndex>=0 -> "本次第 ${lastIndex+1} 组  ${working[lastIndex].performance()}"
+                    lift.targetKg.isNotBlank() -> "推荐 ${lift.targetKg} kg · 目标 ${lift.goal} 次"
+                    previous!=null -> "上次第 1 组  ${previous.performance()}"
                     else -> "目标 ${lift.goal} 次"
                 }
 
@@ -542,14 +496,19 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                                 }
                             }
                             Text(
-                                "${lift.completed}/${lift.workingTotal} 组 · $statHint",
+                                statHint,
                                 style=Paper.caption.copy(fontSize=12.5.sp),
-                                color=if(allDone || (bestDone==null && lift.targetKg.isNotBlank())) Paper.positive else Paper.muted,
+                                color=if(lastIndex>=0 || lift.targetKg.isNotBlank()) Paper.positive else Paper.muted,
                                 maxLines=1,
                                 overflow=TextOverflow.Ellipsis
                             )
-                            Row(horizontalArrangement=Arrangement.spacedBy(4.dp),modifier=Modifier.padding(top=2.dp)){
-                                lift.sets.take(8).forEach{ s->
+                            if(lastIndex>=0 && previous!=null){
+                                Text("上次第 ${lastIndex+1} 组  ${previous.performance()}",
+                                    style=Paper.caption.copy(fontSize=12.5.sp),color=Paper.muted)
+                            }
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp),modifier=Modifier.padding(top=2.dp)){
+                                Text("${lift.completed}/${lift.workingTotal} 组",style=Paper.micro,color=Paper.muted)
+                                working.take(5).forEach{ s->
                                     val barColor=when{
                                         s.done && s.warmup -> Paper.brass
                                         s.done -> Paper.positive
@@ -585,13 +544,20 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
 
             if(day.lifts.isNotEmpty()){
                 item(key="add"){
-                    Row(Modifier.fillMaxWidth().padding(top=2.dp),verticalAlignment=Alignment.CenterVertically){
-                        OutlineAction("＋ 添加动作"){modal="pick"}
-                        Spacer(Modifier.weight(1f))
-                        QuietAction("清空今日",color=Paper.muted,align=Alignment.CenterEnd){apply(Session(d.date))}
+                    Column{
+                        if(day.free && !day.finished && day.count>0){
+                            PrimaryAction("添加下个动作",Modifier.fillMaxWidth()){modal="pick"}
+                        }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            if(day.free && !day.finished && day.count>0)
+                                QuietAction("结束训练",color=Paper.ink,onClick=::finishTraining)
+                            else OutlineAction(if(day.finished && day.free)"继续加练" else "＋ 添加动作"){modal="pick"}
+                            Spacer(Modifier.weight(1f))
+                            QuietAction("清空今日",color=Paper.muted,align=Alignment.CenterEnd){apply(Session(d.date))}
+                        }
                     }
                 }
-                if(matches.isNotEmpty()){
+                if(matches.isNotEmpty() && (!day.free || day.finished)){
                     item(key="stretch_eyebrow"){
                         SectionEyebrow(
                             "今日拉伸",

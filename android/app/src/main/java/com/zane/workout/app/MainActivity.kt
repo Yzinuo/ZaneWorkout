@@ -1,6 +1,10 @@
 package com.zane.workout.app
 
 import android.os.Bundle
+import android.content.Intent
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -43,8 +47,26 @@ import com.zane.workout.featureworkout.Today
 import kotlinx.coroutines.*
 
 class MainActivity:ComponentActivity() {
+    private var openLift by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent)
+        if(intent.action==RestAlerts.OPEN)openLift=intent.getStringExtra("lift")
+    }
+
+    override fun onStart(){
+        super.onStart()
+        RestAlerts.foreground=true
+    }
+
+    override fun onStop(){
+        RestAlerts.foreground=false
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        if(savedInstanceState==null && intent.action==RestAlerts.OPEN)openLift=intent.getStringExtra("lift")
         // Set theme synchronously before first frame to prevent cold-boot Light flash in Nocturne mode
         Paper.useDark(Notebook(applicationContext).theme=="nocturne")
         enableEdgeToEdge()
@@ -88,6 +110,7 @@ class MainActivity:ComponentActivity() {
                         val pop:()->Unit = {
                             if(routes.isNotEmpty()) routes = routes.dropLast(1)
                         }
+                        LaunchedEffect(openLift){if(openLift!=null)routes=emptyList()}
                         val currentRoute = routes.lastOrNull().orEmpty()
                         BackHandler(enabled=routes.isNotEmpty(),onBack=pop)
                         CompositionLocalProvider(
@@ -95,7 +118,7 @@ class MainActivity:ComponentActivity() {
                             LocalPlate provides ::exercisePlateRes
                         ){
                             when{
-                                currentRoute.isEmpty() -> saved.SaveableStateProvider("home"){ Home(t) }
+                                currentRoute.isEmpty() -> saved.SaveableStateProvider("home"){ Home(t,openLift){openLift=null} }
                                 currentRoute=="settings" -> CoachSettings(pop)
                                 currentRoute=="plan" -> PlanGenerator(t,initialPlanId=null,onApplied=pop,back=pop)
                                 currentRoute.startsWith("plan:") -> PlanGenerator(t,initialPlanId=currentRoute.removePrefix("plan:"),onApplied=pop,back=pop)
@@ -116,7 +139,7 @@ class MainActivity:ComponentActivity() {
     }
 }
 
-@Composable private fun Home(t:Training){
+@Composable private fun Home(t:Training,openLift:String?,onOpened:()->Unit){
     val ctx=LocalContext.current
     val haptic=LocalHapticFeedback.current
     val density=LocalDensity.current
@@ -127,10 +150,58 @@ class MainActivity:ComponentActivity() {
     var issue by rememberSaveable{mutableStateOf(false)}
     var atlasFull by rememberSaveable{mutableStateOf(false)}
     var inlineRestVisible by rememberSaveable{mutableStateOf(false)}
-    var restStartedAtMs by rememberSaveable(diary.date){mutableLongStateOf(0L)}
-    var restTargetSec by rememberSaveable{mutableIntStateOf(90)}
+    var rest by remember{mutableStateOf(RestAlerts.restore(ctx))}
+    var restTargetSec by rememberSaveable{mutableIntStateOf(rest?.seconds ?: 90)}
     var restElapsed by remember{mutableIntStateOf(0)}
-    var restAlerted by remember{mutableStateOf(false)}
+    var alertsEnabled by remember{mutableStateOf(RestAlerts.enabled(ctx))}
+    fun clearRest(){
+        RestAlerts.cancel(ctx)
+        rest=null
+        restElapsed=0
+    }
+    fun schedule(timer:Rest){
+        rest=timer
+        restElapsed=((SystemClock.elapsedRealtime()-timer.start)/1000).toInt().coerceAtLeast(0)
+        RestAlerts.schedule(ctx,timer)
+    }
+    fun startRest(id:String){
+        val current=t.diary.value
+        val lift=current.today.lifts.find{it.id==id} ?: return
+        current.restFor(id,t.exercises.getValue(lift.fig).zh,restTargetSec)?.let(::schedule)
+    }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
+        alertsEnabled=RestAlerts.enabled(ctx)
+        if(alertsEnabled)rest?.takeIf{it.due>SystemClock.elapsedRealtime()}?.let(::schedule)
+    }
+    val lifecycle=(ctx as ComponentActivity).lifecycle
+    DisposableEffect(lifecycle){
+        val observer=LifecycleEventObserver{_,event->
+            if(event==Lifecycle.Event.ON_RESUME){
+                val enabled=RestAlerts.enabled(ctx)
+                if(enabled && !alertsEnabled)rest?.takeIf{it.due>SystemClock.elapsedRealtime()}?.let(::schedule)
+                alertsEnabled=enabled
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose{lifecycle.removeObserver(observer)}
+    }
+    LaunchedEffect(openLift){
+        if(openLift!=null){
+            detail=""
+            tab=0
+            atlasFull=false
+        }
+    }
+    LaunchedEffect(diary.today,rest){
+        val active=rest ?: return@LaunchedEffect
+        val lift=diary.today.lifts.find{it.id==active.liftId}
+        if(diary.date!=active.date || diary.today.finished || lift==null){
+            clearRest()
+        } else if(active.due>SystemClock.elapsedRealtime()){
+            val updated=diary.restFor(lift.id,t.exercises.getValue(lift.fig).zh,active.seconds)
+            if(updated!=null && updated.line!=active.line)schedule(updated.copy(start=active.start))
+        }
+    }
     val holder=rememberSaveableStateHolder()
     val e=t.exercises[detail]
     var added by rememberSaveable{mutableStateOf("")}
@@ -148,27 +219,26 @@ class MainActivity:ComponentActivity() {
         }
     }
     LaunchedEffect(added){if(added.isNotBlank()){delay(2600);added=""}}
-    LaunchedEffect(restStartedAtMs,restTargetSec){
-        if(restStartedAtMs<=0L){restElapsed=0;restAlerted=false;return@LaunchedEffect}
-        restAlerted=false
-        while(true){
-            val elapsed=((System.currentTimeMillis()-restStartedAtMs)/1000L).toInt().coerceAtLeast(0)
-            restElapsed=elapsed
-            if(!restAlerted && elapsed>=restTargetSec){
-                restAlerted=true
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    LaunchedEffect(rest){
+        val timer=rest ?: return@LaunchedEffect
+        var reached=SystemClock.elapsedRealtime()>=timer.due
+        while(isActive){
+            val now=SystemClock.elapsedRealtime()
+            restElapsed=((now-timer.start)/1000L).toInt().coerceAtLeast(0)
+            if(!reached && now>=timer.due){
+                reached=true
+                if(RestAlerts.foreground)haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             }
-            delay(1000L)
+            delay(1000L-(now-timer.start).coerceAtLeast(0)%1000L)
         }
     }
-    val startRest={restStartedAtMs=System.currentTimeMillis();restElapsed=0;restAlerted=false}
-    val clearRest={restStartedAtMs=0L;restElapsed=0;restAlerted=false}
-    val cycleRestTarget={
+    val resetRest:()->Unit={rest?.let{startRest(it.liftId)}}
+    val cycleRestTarget:()->Unit={
         val presets=listOf(60,90,120,180)
         restTargetSec=presets[(presets.indexOf(restTargetSec)+1)%presets.size]
-        restAlerted=restElapsed>=restTargetSec
+        rest?.let{schedule(it.copy(seconds=restTargetSec))}
     }
-    val restRunning=restStartedAtMs>0L
+    val restRunning=rest!=null
     val imeVisible=WindowInsets.ime.getBottom(density)>0
     val hasApiKey=Config.read(ctx).key.isNotBlank()
 
@@ -182,8 +252,8 @@ class MainActivity:ComponentActivity() {
                     elapsed=restElapsed,
                     targetSec=restTargetSec,
                     onCycleTarget=cycleRestTarget,
-                    onReset=startRest,
-                    onClose=clearRest,
+                    onReset=resetRest,
+                    onClose=::clearRest,
                     onReturnToday={detail="";tab=0}
                 )
             }
@@ -221,8 +291,8 @@ class MainActivity:ComponentActivity() {
                 elapsed=restElapsed,
                 targetSec=restTargetSec,
                 onCycleTarget=cycleRestTarget,
-                onReset=startRest,
-                onClose=clearRest,
+                onReset=resetRest,
+                onClose=::clearRest,
                 onReturnToday=if(tab!=0) ({tab=0}) else null
             )
         }
@@ -236,8 +306,21 @@ class MainActivity:ComponentActivity() {
                         restTargetSec=restTargetSec,
                         restRunning=restRunning,
                         onCycleRestTarget=cycleRestTarget,
-                        onRestStart=startRest,
-                        onRestClear=clearRest,
+                        onRestStart=::startRest,
+                        onRestClear=::clearRest,
+                        restDestination=openLift,
+                        onDestinationOpened=onOpened,
+                        enableAlerts=if(alertsEnabled)null else ({
+                            if(android.os.Build.VERSION.SDK_INT>=33 &&
+                                ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                                !ctx.getSharedPreferences("notifications",0).getBoolean("asked",false)){
+                                ctx.getSharedPreferences("notifications",0).edit().putBoolean("asked",true).apply()
+                                permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            }else{
+                                ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,ctx.packageName))
+                            }
+                        }),
                         onInlineRestVisible={inlineRestVisible=it},
                         open={fig,err->t.book.visit(fig);issue=err;detail=fig}
                     )
@@ -247,7 +330,7 @@ class MainActivity:ComponentActivity() {
                         notes=diary.notes,
                         add={ex->
                             val day=t.diary.value.today
-                            t.edit(day.copy(lifts=day.lifts+Lift(ex.fig)))
+                            t.edit(day.append(Lift(ex.fig)))
                             added=ex.zh+" 已加入今日 · 查看 ›"
                         },
                         noted=t::note,
@@ -400,7 +483,7 @@ class MainActivity:ComponentActivity() {
         ){
             Row(Modifier.fillMaxWidth().heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically){
                 Row(
-                    Modifier.weight(1f).heightIn(min=46.dp).clickable(onClick=onCycleTarget),
+                    Modifier.weight(1f).heightIn(min=48.dp).clickable(onClick=onCycleTarget),
                     verticalAlignment=Alignment.CenterVertically
                 ){
                     Box(
@@ -427,13 +510,13 @@ class MainActivity:ComponentActivity() {
                     }
                 }
                 Box(
-                    Modifier.heightIn(min=44.dp).clickable(onClick=onReset).padding(horizontal=8.dp),
+                    Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clickable(onClick=onReset).padding(horizontal=8.dp),
                     contentAlignment=Alignment.Center
                 ){
                     Text("重置",style=Paper.caption,color=Paper.muted)
                 }
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).clickable(onClick=onClose)
+                    Modifier.size(48.dp).clip(CircleShape).clickable(onClick=onClose)
                         .semantics{contentDescription="关闭计时"},
                     contentAlignment=Alignment.Center
                 ){

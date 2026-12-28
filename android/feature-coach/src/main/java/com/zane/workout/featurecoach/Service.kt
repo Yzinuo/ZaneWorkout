@@ -134,7 +134,9 @@ suspend fun Config.askRag(question:String,exerciseName:String="",includeHistory:
         }
     }.orEmpty()
     val fups=r.optJSONArray("followup_questions")?.let{a->List(a.length()){a.optString(it)}.filter{it.isNotBlank()}}.orEmpty()
-    return RagAnswer(null,mode,r.optString("answer"),points,cits,fups,r.optString("workout_digest"))
+    // Older servers include a cumulative kg clause in this user-visible summary.
+    val digest=r.optString("workout_digest").replace(Regex("""，总容量\s*[\d.]+\s*kg"""),"")
+    return RagAnswer(null,mode,r.optString("answer"),points,cits,fups,digest)
 }
 
 suspend fun Config.syncWorkouts(training:Training):SyncResult {
@@ -327,7 +329,7 @@ internal suspend fun Config.request(
 ):Answer {
     val diary=t.diary.value
     val lines=diary.today.lifts.filter{it.fig==e.fig}.flatMap{it.sets}.filter{it.done && !it.warmup}
-    val prevSets=diary.last(e.fig)
+    val prevSets=diary.last(e.fig).filter{it.done}
     val prevBest=prevSets.maxByOrNull{it.grams}
     val todayBest=lines.maxByOrNull{it.grams}
     val overloadNote=if(prevBest!=null && todayBest!=null){
