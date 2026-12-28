@@ -335,7 +335,10 @@ class MainActivity:ComponentActivity() {
                         },
                         noted=t::note,
                         fullscreen={atlasFull=it},
-                        statsOf={fig->diary.exerciseStats(fig)}
+                        statsOf={fig->diary.exerciseStats(fig)},
+                        onAnalyzeCustom={ q ->
+                            Config.read(ctx).analyzeCustomExercise(q, t.catalog, t.book.sex)
+                        }
                     )
                     2->Profile(
                         t=t,

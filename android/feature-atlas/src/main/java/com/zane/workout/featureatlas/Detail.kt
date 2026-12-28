@@ -32,13 +32,14 @@ import kotlin.math.*
 
 @Composable fun Detail(e:Exercise,nodes:Map<Int,Node>,sex:String,book:Notebook,initialCue:Int?,favorite:Boolean,
     toggleFavorite:()->Unit,switch:()->Unit,back:()->Unit,add:(()->Unit)?=null,noted:(String,String)->Unit,
-    savedNote:String=book.note(e.fig),stats:ExercisePersonalStats?=null) {
+    savedNote:String=book.note(e.fig),stats:ExercisePersonalStats?=null,
+    savedCustom:Boolean=false,onToggleSaveCustom:(()->Unit)?=null) {
     val guides=remember(e){ e.guides }
     val faults=e.lesson.faults
     var issue by rememberSaveable(e.fig) { mutableStateOf(initialCue?.let { index->
         faults.indexOfFirst { it.label==guides.getOrNull(index)?.label }.coerceAtLeast(0)
     }) }
-    var tab by rememberSaveable { mutableIntStateOf(if(initialCue==null)0 else 2) }
+    var tab by rememberSaveable { mutableIntStateOf(if(initialCue==null)0 else 3) }
     var note by remember { mutableStateOf(savedNote) }
     LaunchedEffect(savedNote){ note=savedNote }
     var undoNote by rememberSaveable { mutableStateOf<String?>(null) }
@@ -46,11 +47,15 @@ import kotlin.math.*
     var editing by rememberSaveable { mutableStateOf(false) }
     var peel by rememberSaveable { mutableStateOf(false) }
     var reveal by rememberSaveable { mutableStateOf(true) }
+    var showForceLines by rememberSaveable { mutableStateOf(false) }
     var marked by rememberSaveable(sex){ mutableStateOf<Int?>(null) }
     var inspecting by rememberSaveable(sex){ mutableStateOf(false) }
     var reset by remember { mutableIntStateOf(0) }
     var progress by rememberSaveable { mutableFloatStateOf(0f) }
     val phase by remember { derivedStateOf { when {progress<.46f->"向心";progress>.54f->"离心";else->"顶峰"} } }
+    val activation by remember { derivedStateOf {
+        MuscleActivation.evaluate(progress,floatArrayOf(Paper.prime.red,Paper.prime.green,Paper.prime.blue),Paper.dark)
+    } }
     var playing by rememberSaveable { mutableStateOf(false) }
     var speed by rememberSaveable { mutableFloatStateOf(1f) }
     var motionMode by rememberSaveable { mutableStateOf(false) }
@@ -60,20 +65,21 @@ import kotlin.math.*
     val fault=faults[issue ?: 0]
     val binding=remember(e,sex,tab,fault,nodes){
         val base=e.roles.getValue(sex)
-        if(tab==2)fault.binding(base,nodes) else base
+        if(tab==3)fault.binding(base,nodes) else base
     }
     val display=remember(e,sex,binding){e.copy(roles=e.roles+(sex to binding))}
-    val compare=tab==2 && binding.compensation.isNotEmpty()
+    val compare=tab==3 && binding.compensation.isNotEmpty()
     val preset=if(compare)binding.compare else binding.normal
+    val biomechanics=remember(e,sex,nodes){ e.resolvedBiomechanics(nodes,sex) }
     fun save(value:String){ book.save(e.fig,value);note=value.trim();noted(e.fig,note) }
     fun clearSelection(){marked=null;inspecting=false}
     fun rest(){motionMode=false;playing=false;progress=0f;clearSelection();reset++}
     fun changeTab(next:Int){
-        if(motionMode)rest()
+        if(motionMode && next!=1)rest()
         tab=next;clearSelection();issue=null;reset++;reveal=true
     }
     fun showIssue(i:Int){
-        changeTab(2);issue=i;playing=false
+        changeTab(3);issue=i;playing=false
     }
     fun inspect(id:Int){
         if(motionMode)rest()
@@ -125,7 +131,16 @@ import kotlin.math.*
                     if(motionMode && animated){
                         OutlineAction("回解剖",onClick=::rest)
                     }
-                    if(add!=null){
+                    if(onToggleSaveCustom!=null){
+                        if(motionMode && animated)Spacer(Modifier.width(8.dp))
+                        OutlineAction(
+                            if(savedCustom)"已离线缓存" else "保存离线",
+                            selected=savedCustom,
+                            activeColor=Paper.positive,
+                            onClick=onToggleSaveCustom
+                        )
+                    }
+                    if(add!=null && !e.isCustomAi){
                         if(motionMode && animated)Spacer(Modifier.width(8.dp))
                         OutlineAction("加入今日",selected=true,onClick=add)
                     }
@@ -134,6 +149,7 @@ import kotlin.math.*
             Box(Modifier.weight(1f).clipToBounds()) {
                 AnatomyStage(display,sex,nodes,marked,compare,peel,reset,flip,reveal,0f,playhead={progress},
                     enableClips=true,moving=motionMode,onReady={ready=it},
+                    showForceLines=showForceLines,
                     onPick={ id->if(motionMode)playing=false;marked=if(id==marked)null else id;inspecting=false },
                     onAnimation={animated=it;if(!it)motionMode=false},overlay={
                         if(top>240.dp){
@@ -150,6 +166,8 @@ import kotlin.math.*
                                             Rule()
                                             RailTool(if(reveal)"透视" else "全层",reveal,isToggle=true){clearSelection();reveal=!reveal;peel=false}
                                         }
+                                        Rule()
+                                        RailTool("力线",showForceLines,isToggle=true,desc="显示肌肉起止点拉力线"){showForceLines=!showForceLines}
                                     }
                                     Column(Modifier.width(52.dp).clip(Paper.corner)
                                         .background(Paper.elevated.copy(alpha=.92f))
@@ -159,7 +177,7 @@ import kotlin.math.*
                                         Rule()
                                         RailTool("转面",false){clearSelection();flip++}
                                         Rule()
-                                        RailTool("复位",false){rest();peel=false;reveal=true}
+                                        RailTool("复位",false){rest();peel=false;reveal=true;showForceLines=false}
                                     }
                                 }
                             }
@@ -182,7 +200,7 @@ import kotlin.math.*
                     Row(Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp,vertical=6.dp)
                         .background(Paper.action,Paper.corner),verticalAlignment=Alignment.CenterVertically){
                         Text(listOf(role,side+picked.zh,"详解 ›").filter{it.isNotEmpty()}.joinToString(" · "),
-                            Modifier.weight(1f,false).clickable {changeTab(1);inspect(picked.id);if(dock==2)dock=1}
+                            Modifier.weight(1f,false).clickable {changeTab(2);inspect(picked.id);if(dock==2)dock=1}
                                 .padding(horizontal=13.dp,vertical=11.dp),style=Paper.caption.copy(fontSize=13.sp),
                             color=Paper.onAction,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Box(Modifier.size(44.dp).clickable{clearSelection();reset++}.semantics {contentDescription="取消选中"},
@@ -193,6 +211,27 @@ import kotlin.math.*
                         .background(Paper.elevated.copy(alpha=.90f),Paper.corner)
                         .border(1.dp,Paper.rule,Paper.corner).padding(horizontal=8.dp,vertical=4.dp),
                         style=Paper.caption,color=Paper.ink)
+                    val actCol=if(activation.phase==MusclePhase.ECCENTRIC) Paper.assist else Paper.prime
+                    Row(
+                        Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                            .clip(Paper.corner)
+                            .background(Paper.elevated.copy(alpha=.92f))
+                            .border(1.dp,Paper.rule,Paper.corner)
+                            .padding(horizontal=9.dp,vertical=5.dp),
+                        verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(6.dp)
+                    ){
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(actCol))
+                        Text(
+                            "${biomechanics.muscleLabel.substringBefore(" · ")} · ${activation.phase.label}",
+                            style=Paper.caption.copy(fontSize=11.sp,fontWeight=FontWeight.SemiBold),
+                            color=Paper.ink,
+                            maxLines=1
+                        )
+                        Box(Modifier.width(28.dp).height(4.dp).clip(Paper.pill).background(Paper.inset)){
+                            Box(Modifier.fillMaxWidth(activation.contraction.coerceIn(0.08f,1f)).fillMaxHeight().clip(Paper.pill).background(actCol))
+                        }
+                    }
                 } else if(playing && !animated && guides.size>1 && top>240.dp){
                     val prompt=when(e.fig){
                         "FIG.001"->if(progress<.5f)"肘向下拉" else "控制还原"
@@ -262,19 +301,19 @@ import kotlin.math.*
                                 color=if(favorite)Paper.brass else Paper.muted)
                         }
                         val open=LocalCoach.current
-                        AiBadge("感觉不对？AI 调"){open(e.fig)}
+                        AiBadge("感觉不对？AI 调"){open(e.motionFig)}
                     }
                 }
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                listOf("动作要点","参与肌肉","常见错误").forEachIndexed { i,t->
+                listOf("动作要点","力学原理","参与肌肉","常见错误").forEachIndexed { i,t->
                     val selectedTab=tab==i
                     Column(Modifier.weight(1f).semantics {selected=selectedTab}.clickable {
                         changeTab(i)
                     },horizontalAlignment=Alignment.CenterHorizontally){
                         Box(Modifier.heightIn(min=46.dp),contentAlignment=Alignment.Center) {
-                            Text(t,style=Paper.label.copy(fontWeight=if(selectedTab)FontWeight.SemiBold else FontWeight.Normal),
-                                color=if(selectedTab)Paper.ink else Paper.muted)
+                            Text(t,style=Paper.label.copy(fontSize=13.5.sp,fontWeight=if(selectedTab)FontWeight.SemiBold else FontWeight.Normal),
+                                color=if(selectedTab)Paper.ink else Paper.muted,maxLines=1)
                         }
                         Box(Modifier.height(if(selectedTab)2.dp else 1.dp).fillMaxWidth()
                             .background(if(selectedTab)Paper.ink else Paper.rule))
@@ -282,13 +321,14 @@ import kotlin.math.*
                 }
             }
             val stepsScroll=rememberScrollState()
+            val mechScroll=rememberScrollState()
             val musclesScroll=rememberScrollState()
             val errorScroll=rememberScrollState()
             LaunchedEffect(issue){errorScroll.scrollTo(0)}
             LaunchedEffect(marked,inspecting,tab){
-                if(tab==1 && inspecting)musclesScroll.scrollTo(0)
+                if(tab==2 && inspecting)musclesScroll.scrollTo(0)
             }
-            val scroll=when(tab){0->stepsScroll;1->musclesScroll;else->errorScroll}
+            val scroll=when(tab){0->stepsScroll;1->mechScroll;2->musclesScroll;else->errorScroll}
             Box(Modifier.weight(1f).fillMaxWidth()){
             Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal=Paper.gutter)) {
                 when(tab) {
@@ -318,7 +358,7 @@ import kotlin.math.*
                         LessonNotes(e,animated,openFault=::showIssue,seek={time->
                             clearSelection();motionMode=true;progress=time;playing=false;dock=1
                         },focusMuscle={
-                            changeTab(1);inspect(binding.prime.first());dock=1
+                            changeTab(2);inspect(binding.prime.first());dock=1
                         })
                         if(note.isBlank()){
                             QuietAction("＋ 记一条个人口令",color=Paper.ink){editing=true}
@@ -326,10 +366,26 @@ import kotlin.math.*
                         }
 
                     }
-                    1->MuscleList(nodes,binding,marked,inspecting){ id->
+                    1->BiomechanicsView(
+                        e=e,
+                        spec=biomechanics,
+                        progress=progress,
+                        onScrub={ p ->
+                            playing=false
+                            clearSelection()
+                            if(animated) motionMode=true
+                            progress=p
+                        },
+                        onOpenMuscles={
+                            changeTab(2)
+                            inspect(binding.prime.first())
+                            dock=1
+                        }
+                    )
+                    2->MuscleList(nodes,binding,marked,inspecting){ id->
                         inspect(id)
                     }
-                    2->{
+                    else->{
                         val coach=LocalCoach.current
                         IssueOptions(faults,issue ?: 0,::showIssue){safety=true;playing=false}
                         Rule()

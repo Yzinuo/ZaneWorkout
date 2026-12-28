@@ -5,8 +5,16 @@ import android.view.TextureView
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.*
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -26,7 +34,8 @@ import kotlinx.coroutines.*
     reset:Int, flip:Int, autoReveal:Boolean, progress:Float, onPick:(Int)->Unit, onAnimation:(Boolean)->Unit,
     overlay:@Composable BoxScope.()->Unit, preview:@Composable ()->Unit, provider:AnatomyAssetProvider=CompleteAnatomy,
     enableClips:Boolean=false,moving:Boolean=false,onReady:(Boolean)->Unit={},playhead:(()->Float)?=null,
-    markedCompensating:Set<Int> = emptySet(),markedDiscomfort:Set<Int> = emptySet()
+    markedCompensating:Set<Int> = emptySet(),markedDiscomfort:Set<Int> = emptySet(),
+    showForceLines:Boolean=false
 ) {
     val context=LocalContext.current
     var active by remember { mutableStateOf(true) }
@@ -48,6 +57,7 @@ import kotlinx.coroutines.*
     if(active) key(exercise.fig,attempt,sex,fallback,Paper.dark) {
         var stage by remember { mutableStateOf<Specimen?>(null) }
         var anchor by remember{mutableStateOf<Offset?>(null)}
+        var pullLine by remember{mutableStateOf<PullLine?>(null)}
         var loading by remember { mutableStateOf(true) }
         var failed by remember { mutableStateOf(false) }
         val pick by rememberUpdatedState(onPick)
@@ -62,7 +72,7 @@ import kotlinx.coroutines.*
             if(attached) AndroidView(factory={ ctx ->
                 TextureView(ctx).also {
                     it.isOpaque=false
-                    stage=Specimen(it,provider,exercise.fig,nodes,exercise.roles.getValue(sex),{n->pick(n)},{point->anchor=point},motion,{loading=false})
+                    stage=Specimen(it,provider,exercise.motionFig,nodes,exercise.roles.getValue(sex),{n->pick(n)},{point->anchor=point},motion,{loading=false},{pl->pullLine=pl})
                 }
             },modifier=Modifier.fillMaxSize()
                 .semantics {
@@ -77,6 +87,52 @@ import kotlinx.coroutines.*
                 .pointerInput(Unit){detectTransformGestures { _,pan,zoom,_ -> stage?.rotate(pan.x/density,pan.y/density,zoom) }}
                 .pointerInput(Unit){detectTapGestures { if(!loading)stage?.pick(it.x,it.y) }})
             if(loading)preview() else overlay()
+            if(showForceLines && !loading) {
+                pullLine?.let { pl ->
+                    Canvas(Modifier.fillMaxSize()) {
+                        val o = pl.origin
+                        val ins = pl.insertion
+                        val dx = ins.x - o.x
+                        val dy = ins.y - o.y
+                        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                        if (len > 18f) {
+                            val ux = dx / len
+                            val uy = dy / len
+                            val col = if (pl.phase == MusclePhase.ECCENTRIC) Paper.assist else Paper.prime
+                            // Halo + fiber line
+                            drawLine(Color.White.copy(alpha = 0.85f), o, ins, 4.5.dp.toPx(), StrokeCap.Round)
+                            drawLine(
+                                col, o, ins, 2.4.dp.toPx(), StrokeCap.Round,
+                                pathEffect = if (pl.phase == MusclePhase.ECCENTRIC) PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) else null
+                            )
+                            // Origin hollow dot & Insertion filled dot
+                            drawCircle(Color.White, 6.dp.toPx(), o)
+                            drawCircle(col, 4.5.dp.toPx(), o, style = Stroke(2.dp.toPx()))
+                            drawCircle(Color.White, 6.dp.toPx(), ins)
+                            drawCircle(col, 4.5.dp.toPx(), ins)
+
+                            // Dual directional arrowheads showing shortening (inward) vs lengthening (outward)
+                            fun arrow(tip:Offset, dirX:Float, dirY:Float) {
+                                val a = atan2(dirY.toDouble(), dirX.toDouble())
+                                val sz = 8.dp.toPx()
+                                val left = Offset(tip.x - sz * cos(a - 0.55).toFloat(), tip.y - sz * sin(a - 0.55).toFloat())
+                                val right = Offset(tip.x - sz * cos(a + 0.55).toFloat(), tip.y - sz * sin(a + 0.55).toFloat())
+                                val path = Path().apply { moveTo(tip.x, tip.y); lineTo(left.x, left.y); lineTo(right.x, right.y); close() }
+                                drawPath(path, col)
+                            }
+                            val mid1 = Offset(o.x + dx * 0.38f, o.y + dy * 0.38f)
+                            val mid2 = Offset(o.x + dx * 0.62f, o.y + dy * 0.62f)
+                            if (pl.phase == MusclePhase.ECCENTRIC) {
+                                arrow(Offset(o.x + dx * 0.24f, o.y + dy * 0.24f), -ux, -uy)
+                                arrow(Offset(o.x + dx * 0.76f, o.y + dy * 0.76f), ux, uy)
+                            } else {
+                                arrow(mid1, ux, uy)
+                                arrow(mid2, -ux, -uy)
+                            }
+                        }
+                    }
+                }
+            }
             if(selected!=null && !loading) Canvas(Modifier.fillMaxSize()) {
                 anchor?.let { p->
                     if(p.x in 0f..size.width && p.y in 0f..size.height){
@@ -104,7 +160,7 @@ import kotlinx.coroutines.*
                 val loaded=engine.count(mode)
                 loading=loaded==0
                 try {
-                    for((index,path) in source.paths(sex,exercise.fig).withIndex()) {
+                    for((index,path) in source.paths(sex,exercise.motionFig).withIndex()) {
                         if(index<loaded)continue
                         val buffer=withContext(Dispatchers.IO){source.buffer(context,path)}
                         if(index>0 && !mode) {
@@ -147,6 +203,7 @@ import kotlinx.coroutines.*
             stage?.mode(mode)
             stage?.choose(selected,error,peel,true,autoReveal,markedCompensating,markedDiscomfort)
         }
+        LaunchedEffect(showForceLines,current){ stage?.setForceLines(showForceLines) }
         LaunchedEffect(selected,peel,autoReveal,markedCompensating,markedDiscomfort){
             stage?.choose(selected,error,peel,false,autoReveal,markedCompensating,markedDiscomfort)
         }

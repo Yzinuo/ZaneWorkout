@@ -159,4 +159,16 @@ class Notebook(context:Context) {
         if(cleaned.isNotEmpty())require(!redFlag(cleaned))
         prefs.edit().putString("note.$fig",cleaned).apply()
     }
+    fun customExercises():List<AnalyzedExercise> =
+        AnalyzedExerciseCodec.decodeList(prefs.getString("custom_exercises","").orEmpty())
+    fun saveCustomExercise(item:AnalyzedExercise):List<AnalyzedExercise> {
+        val next=(listOf(item)+customExercises().filterNot{it.id==item.id || it.name.equals(item.name,ignoreCase=true)}).take(30)
+        prefs.edit().putString("custom_exercises",AnalyzedExerciseCodec.encodeList(next)).apply()
+        return next
+    }
+    fun removeCustomExercise(id:String):List<AnalyzedExercise> {
+        val next=customExercises().filterNot{it.id==id}
+        prefs.edit().putString("custom_exercises",AnalyzedExerciseCodec.encodeList(next)).apply()
+        return next
+    }
 }

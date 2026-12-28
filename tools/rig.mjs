@@ -52,33 +52,33 @@ function blend(type,name,x,y,z,shoulder,elbow,wrist,hip,knee,ankle){
    return y< -4?split('pelvis','lumbar',smooth(y,-8,-4)):split('lumbar','trunk',smooth(y,-4,1))
  }
  if(type==='scap'){
-   const beyond=smooth(x,S-1.45,S+.42)
+   const beyond=smooth(x,S-1.25,S+.42)
    if(/背阔肌|胸大肌/.test(name)){
-     const f=smooth(x,S-3,S+.7)*smooth(y,2.8,6.5)
+     const f=smooth(x,S-2.8,S+.55)*smooth(y,2.6,6.3)
      return [['trunk',1-f],['scap',f*(1-beyond)],['arm',f*beyond]]
    }
-   if(/斜方肌|菱形肌|肩胛提肌|胸小肌|前锯肌|锁骨下肌/.test(name))return split('trunk','scap',smooth(x,1,S-1.5))
+   if(/斜方肌|菱形肌|肩胛提肌|胸小肌|前锯肌|锁骨下肌/.test(name))return split('trunk','scap',smooth(x,1.1,S-1.45))
    return split('scap','arm',beyond)
  }
  if(type==='arm'){
    if(/三角肌/.test(name)){
-     const lift=smooth(x,S-1.85,S+1.45)
-     const distal=smooth(shoulder[1]-y,.1,4.6)
+     const lift=smooth(x,S-1.55,S+1.25)
+     const distal=smooth(shoulder[1]-y,.3,4.0)
      return [['scap',(1-lift)*(1-distal)],['cap',lift*(1-distal)],['arm',distal]]
    }
-   if(y>4)return split('arm','scap',Math.max(smooth(y,6.5,9.8)*.77,1-smooth(x,S-1.5,S+.2)))
-   return split('arm','fore',smooth(y,E+2.3,E-1.5))
+   if(y>4)return split('arm','scap',Math.max(smooth(y,6.8,9.6)*.72,1-smooth(x,S-1.35,S+.2)))
+   return split('arm','fore',smooth(y,E+1.35,E-.9))
  }
  if(type==='fore'||type==='hand'){
-   if(y>E-3)return split('arm','fore',smooth(y,E+1.2,E-2.1))
+   if(y>E-2.4)return split('arm','fore',smooth(y,E+.9,E-1.35))
    if(y<W-2.4)return split('hand','finger',smooth(y,W-2.4,W-4.2))
    return split('fore','hand',smooth(y,W+1,W-1.5))
  }
  if(type==='leg'){
-   if(y>H-6)return split('pelvis','leg',smooth(y,H+2.4,H-4.2))
-   return split('leg','calf',smooth(y,K+2.1,K-2.2))
+   if(y>H-5.5)return split('pelvis','leg',smooth(y,H+1.6,H-2.4))
+   return split('leg','calf',smooth(y,K+1.35,K-1.35))
  }
- if(type==='calf')return y>K-4?split('leg','calf',smooth(y,K+2,K-2.7)):split('calf','foot',smooth(y,A+1.6,A-1.6))
+ if(type==='calf')return y>K-3.5?split('leg','calf',smooth(y,K+1.35,K-1.8)):split('calf','foot',smooth(y,A+1.6,A-1.6))
  return [[type,1]]
 }
 const count=60
@@ -190,18 +190,80 @@ for(const sex of Object.keys(data)){
      const id=node.getExtras().node,{zh,center:[cx,y]}=nodes[id],s=cx<0?-1:1
      const type=group(id,zh,Math.abs(cx),y),label=sides(type,s)
      if(system==='Skeleton'||type==='neck'||type==='foot'){
+       if(system==='Skeleton' && !['neck','hand','finger','tip','foot'].includes(type)){
+         // Deflate rigid body/limb bones slightly inward along their surface normals + radial axis
+         // so curved ribs, scapulae, iliac crests, and long-bone shafts stay safely inside muscle fascia
+         // even under peak flexion LBS compression, while preserving joint lengths and silhouettes.
+         const bMesh=node.getMesh().clone()
+         transformMesh(bMesh,node.getMatrix())
+         node.setMesh(bMesh).setScale([1,1,1])
+         const bPrim=bMesh.listPrimitives()[0],bPos=bPrim.getAttribute('POSITION'),bNrm=bPrim.getAttribute('NORMAL'),bN=bPos.getCount()
+         let bx=0,by=0,bz=0
+         const bp=[0,0,0],bn=[0,0,0]
+         for(let i=0;i<bN;i++){bPos.getElement(i,bp);bx+=bp[0];by+=bp[1];bz+=bp[2]}
+         bx/=Math.max(1,bN);by/=Math.max(1,bN);bz/=Math.max(1,bN)
+         let bAvgDot=0
+         if(bNrm){
+           for(let i=0;i<bN;i++){bPos.getElement(i,bp);bNrm.getElement(i,bn);bAvgDot+=(bp[0]-bx)*bn[0]+(bp[1]-by)*bn[1]+(bp[2]-bz)*bn[2]}
+         }
+         const bSign=bAvgDot>=0?1:-1
+         const isVerticalLong=['arm','fore','leg','calf'].includes(type)
+         const radial=isVerticalLong?0.88:0.95
+         const axial=isVerticalLong?0.985:0.96
+         const inset=isVerticalLong?0.12:0.18
+         for(let i=0;i<bN;i++){
+           bPos.getElement(i,bp)
+           let nx=bx+(bp[0]-bx)*radial
+           let ny=by+(bp[1]-by)*axial
+           let nz=bz+(bp[2]-bz)*radial
+           if(bNrm){
+             bNrm.getElement(i,bn)
+             nx-=bSign*bn[0]*inset; ny-=bSign*bn[1]*inset; nz-=bSign*bn[2]*inset
+           }
+           bPos.setElement(i,[nx,ny,nz])
+         }
+       }
        joints[label].addChild(node);continue
      }
      const mesh=node.getMesh().clone()
      transformMesh(mesh,node.getMatrix())
      node.setMesh(mesh).setScale([1,1,1])
-     const prim=mesh.listPrimitives()[0],pos=prim.getAttribute('POSITION'),N=pos.getCount()
+     const prim=mesh.listPrimitives()[0],pos=prim.getAttribute('POSITION'),nrm=prim.getAttribute('NORMAL'),N=pos.getCount()
      const idx=new Uint8Array(N*4),weights=new Float32Array(N*4)
      const landmarks=[279,280,286,450,451,457].map(i=>nodes[i].center)
+     const [shL,elL,wrL,hiL,knL,anL]=landmarks
+     const segAxis=(a,b,py)=>{
+       const t=Math.max(0,Math.min(1,(py-a[1])/(b[1]-a[1]||1)))
+       return [s*(a[0]+(b[0]-a[0])*t),py,a[2]+(b[2]-a[2])*t]
+     }
+     const boneCore=(py)=>{
+       if(type==='arm')return segAxis(shL,elL,py)
+       if(type==='fore'||type==='hand')return segAxis(elL,wrL,py)
+       if(type==='leg')return segAxis(hiL,knL,py)
+       if(type==='calf')return segAxis(knL,anL,py)
+       return [0,py,-2.5]
+     }
+     const mp=[0,0,0]
      for(let i=0;i<N;i++){
-       const [x,y,z]=pos.getElement(i,[])
+       const [x,y,z]=pos.getElement(i,mp)
        const entries=blend(type,zh,Math.abs(x),y,z,...landmarks)
-       entries.forEach(([name,w],k)=>{idx[4*i+k]=keys.indexOf(sides(name,s));weights[4*i+k]=w})
+       let maxW=0
+       entries.forEach(([name,w],k)=>{
+         idx[4*i+k]=keys.indexOf(sides(name,s));weights[4*i+k]=w
+         if(w>maxW)maxW=w
+       })
+       // Push cross-joint skinned vertices radially AWAY from the bone axis (never into the bone)
+       // to counteract LBS radial collapse during deep flexion/extension.
+       const blendFactor=4*maxW*(1-maxW)
+       if(blendFactor>0.02){
+         const [cx,cy,cz]=boneCore(y)
+         const dx=x-cx, dz=z-cz
+         const r=Math.hypot(dx,dz)
+         if(r>0.4){
+           const loft=0.28*blendFactor
+           pos.setElement(i,[x+(dx/r)*loft,y,z+(dz/r)*loft])
+         }
+       }
      }
      if(idx.every((v,i)=>v===idx[i%4]) && weights.every((w,i)=>w===weights[i%4]) && weights.includes(1)){
        joints[keys[idx[weights.indexOf(1)]]].addChild(node);continue

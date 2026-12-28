@@ -50,7 +50,19 @@ fun Exercise.evidenceFor(fault:Fault?):List<Proof> =
 
 data class Exercise(val fig: String, val zh: String, val en: String, val region: String, val joint: String,
                     val page: String, val error: String, val roles: Map<String,Binding>,
-                    val direction:String,val verified:List<String>,val proofs:List<Proof>,val lesson:Lesson,val motion:Motion?)
+                    val direction:String,val verified:List<String>,val proofs:List<Proof>,val lesson:Lesson,val motion:Motion?,
+                    val motionFig:String = fig,
+                    val biomechanics:BiomechanicsSpec? = null,
+                    val isCustomAi:Boolean = false)
+
+fun Exercise.resolvedBiomechanics(nodes:Map<Int,Node>, sex:String = "Male"):BiomechanicsSpec {
+    if (biomechanics != null) return biomechanics
+    val primeIds = roles[sex]?.prime.orEmpty()
+    val primeSummary = if (primeIds.isNotEmpty() && primeIds.all { it in nodes }) {
+        nodes.summary(primeIds)
+    } else ""
+    return BiomechanicsCatalog.forExercise(fig, zh, joint, direction, primeSummary)
+}
 data class Catalog(val exercises: List<Exercise>, val nodes: Map<String,Map<Int,Node>>)
 private fun JSONArray.strings() = List(length()) { getString(it) }
 private fun JSONObject.ids(k: String) = getJSONArray(k).run { List(length()) { getInt(it) } }

@@ -45,9 +45,12 @@ for(const sex of ['Male','Female']){
      // Keep joint surfaces with their rigid parent; these need no vertex skinning.
      const shell=/顶骨|额骨|枕骨|颅顶腱膜|枕额肌|枕肌|颞顶肌/.test(n.getName())
      const detail=active||/三角肌|肱骨|肩胛骨/.test(n.getName())
+     const thinSheet=/胸大肌|背阔肌|斜方肌|腹外斜肌|三角肌|缝匠肌|阔筋膜张肌|臀大肌/.test(n.getName())
      if(!active)p.getMaterial().setAlphaMode('OPAQUE')
-     if(!bones && !active && !shell)p.getMaterial().setDoubleSided(false)
-     simplifyPrimitive(p,{simplifier:MeshoptSimplifier,ratio:shell?.82:detail?.32:.075,error:shell?.0007:detail?.004:.021})
+     if(!bones && !active && !shell && !thinSheet)p.getMaterial().setDoubleSided(false)
+     const bgRatio=bones?.075:.24
+     const bgError=bones?.021:.006
+     simplifyPrimitive(p,{simplifier:MeshoptSimplifier,ratio:shell?.82:detail?.32:bgRatio,error:shell?.0007:detail?.004:bgError})
      if(active)continue
      const tex=bones?n.getParentNode():p.getMaterial().getBaseColorTexture()
      if(!groups.has(tex))groups.set(tex,[])

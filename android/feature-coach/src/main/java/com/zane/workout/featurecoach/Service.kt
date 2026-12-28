@@ -436,3 +436,152 @@ internal suspend fun Config.request(
         compensatingIds=compIds
     )
 }
+
+internal fun inferOfflineAnalysis(name:String, catalog:Catalog):AnalyzedExercise {
+    val q=name.trim()
+    val low=q.lowercase()
+    val refFig=when {
+        listOf("上斜","incline").any{low.contains(it)} && listOf("卧推","推胸","press").any{low.contains(it)} -> "FIG.005"
+        listOf("夹胸","飞鸟","fly","crossover").any{low.contains(it)} && !listOf("反","后束","reverse").any{low.contains(it)} -> "FIG.007"
+        listOf("卧推","推胸","bench","chest press","双杠臂屈伸","dip").any{low.contains(it)} -> "FIG.002"
+        listOf("俯卧撑","pushup","push-up").any{low.contains(it)} -> "FIG.006"
+        listOf("下拉","pulldown","引体","pull-up").any{low.contains(it)} -> "FIG.001"
+        listOf("单臂","single","one-arm").any{low.contains(it)} && listOf("划船","row").any{low.contains(it)} -> "FIG.012"
+        listOf("划船","row").any{low.contains(it)} -> "FIG.010"
+        listOf("直臂下压","pullover","直臂").any{low.contains(it)} -> "FIG.013"
+        listOf("侧平举","lateral raise").any{low.contains(it)} -> "FIG.015"
+        listOf("前平举","front raise").any{low.contains(it)} -> "FIG.016"
+        listOf("推举","肩推","overhead press","arnold").any{low.contains(it)} -> "FIG.014"
+        listOf("面拉","face pull").any{low.contains(it)} -> "FIG.018"
+        listOf("反向飞鸟","后束","reverse fly").any{low.contains(it)} -> "FIG.017"
+        listOf("硬拉","deadlift","rdl","山羊挺身").any{low.contains(it)} -> "FIG.003"
+        listOf("臀推","hip thrust").any{low.contains(it)} -> "FIG.028"
+        listOf("臀桥","bridge").any{low.contains(it)} -> "FIG.029"
+        listOf("箭步","分腿","lunge","split").any{low.contains(it)} -> "FIG.030"
+        listOf("哈克","深蹲","squat").any{low.contains(it)} -> "FIG.020"
+        listOf("腿举","倒蹬","leg press").any{low.contains(it)} -> "FIG.022"
+        listOf("腿屈伸","leg extension").any{low.contains(it)} -> "FIG.023"
+        listOf("腿弯举","leg curl").any{low.contains(it)} -> "FIG.025"
+        listOf("提踵","calf").any{low.contains(it)} -> "FIG.026"
+        listOf("锤式","hammer").any{low.contains(it)} -> "FIG.034"
+        listOf("弯举","curl","二头").any{low.contains(it)} -> "FIG.033"
+        listOf("下压","pushdown","臂屈伸","三头","tricep").any{low.contains(it)} -> "FIG.036"
+        listOf("旋转","伐木","woodchop","rotation").any{low.contains(it)} -> "FIG.040"
+        listOf("卷腹","悬垂举腿","crunch","腹").any{low.contains(it)} -> "FIG.038"
+        else -> {
+            val hit=AtlasIndex(catalog).search(q).firstOrNull()?.exercise
+            hit?.fig ?: "FIG.001"
+        }
+    }
+    val ref=catalog.exercises.find{it.fig==refFig} ?: catalog.exercises.first()
+    val nodes=catalog.nodes.getValue("Male")
+    val role=ref.roles.getValue("Male")
+    val primeNames=role.prime.mapNotNull{nodes[it]?.zh}.distinct().take(3)
+    val synNames=role.synergist.mapNotNull{nodes[it]?.zh}.distinct().take(3)
+    val stabNames=role.stabilizer.mapNotNull{nodes[it]?.zh}.distinct().take(2)
+    val compNames=role.compensation.mapNotNull{nodes[it]?.zh}.distinct().take(2)
+    val baseBio=BiomechanicsCatalog.forExercise(ref.fig,q,ref.joint,ref.direction,nodes.summary(role.prime))
+    return AnalyzedExercise(
+        id="AI."+q.hashCode().toUInt().toString(16),
+        name=q,
+        en=ref.en,
+        region=ref.region,
+        joint=ref.joint,
+        direction=ref.direction,
+        refFig=ref.fig,
+        primeZh=primeNames,
+        synergistZh=synNames,
+        stabilizerZh=stabNames,
+        compensationZh=compNames,
+        biomechanics=baseBio,
+        steps=ref.lesson.steps.take(4),
+        cues=ref.verified,
+        citations=ref.proofs
+    )
+}
+
+suspend fun Config.analyzeCustomExercise(
+    exerciseName:String,
+    catalog:Catalog,
+    sex:String="Male",
+    enableWebSearch:Boolean=true
+):AnalyzedExercise {
+    val trimmed=exerciseName.trim()
+    val fallback=inferOfflineAnalysis(trimmed,catalog)
+    return try {
+        val body=JSONObject()
+            .put("exercise_name",trimmed)
+            .put("sex",sex)
+            .put("enable_web_search",enableWebSearch)
+        val (r,_)=call("/v1/exercises/analyze",body,readTimeoutMs=32000)
+        if(!r.isNull("safety_alert") && r.optString("safety_alert").isNotBlank()){
+            return fallback
+        }
+        val refFig=r.optString("ref_fig").takeIf{ f -> catalog.exercises.any{it.fig==f} } ?: fallback.refFig
+        val joint=r.optString("joint").ifBlank{fallback.joint}
+        val direction=r.optString("direction").ifBlank{fallback.direction}
+        val region=r.optString("region").ifBlank{fallback.region}
+        val primeZh=r.optJSONArray("prime_zh")?.let{ a -> List(a.length()){a.optString(it)}.filter{it.isNotBlank()} }.orEmpty().ifEmpty{fallback.primeZh}
+        val synZh=r.optJSONArray("synergist_zh")?.let{ a -> List(a.length()){a.optString(it)}.filter{it.isNotBlank()} }.orEmpty().ifEmpty{fallback.synergistZh}
+        val stabZh=r.optJSONArray("stabilizer_zh")?.let{ a -> List(a.length()){a.optString(it)}.filter{it.isNotBlank()} }.orEmpty().ifEmpty{fallback.stabilizerZh}
+        val compZh=r.optJSONArray("compensation_zh")?.let{ a -> List(a.length()){a.optString(it)}.filter{it.isNotBlank()} }.orEmpty().ifEmpty{fallback.compensationZh}
+        val bioRaw=r.optJSONObject("biomechanics")
+        val bio=if(bioRaw!=null){
+            val norm=JSONObject()
+                .put("fulcrumLabel",bioRaw.optString("fulcrum_label",bioRaw.optString("fulcrumLabel")))
+                .put("leverBoneLabel",bioRaw.optString("lever_bone_label",bioRaw.optString("leverBoneLabel")))
+                .put("loadLabel",bioRaw.optString("load_label",bioRaw.optString("loadLabel")))
+                .put("muscleLabel",bioRaw.optString("muscle_label",bioRaw.optString("muscleLabel")))
+                .put("leverClass",bioRaw.optString("lever_class",bioRaw.optString("leverClass")))
+                .put("startAngleDeg",bioRaw.optDouble("start_angle_deg",bioRaw.optDouble("startAngleDeg",fallback.biomechanics.startAngleDeg.toDouble())))
+                .put("peakAngleDeg",bioRaw.optDouble("peak_angle_deg",bioRaw.optDouble("peakAngleDeg",fallback.biomechanics.peakAngleDeg.toDouble())))
+                .put("loadDirDeg",bioRaw.optDouble("load_dir_deg",bioRaw.optDouble("loadDirDeg",fallback.biomechanics.loadDirDeg.toDouble())))
+                .put("originX",bioRaw.optDouble("origin_x",bioRaw.optDouble("originX",fallback.biomechanics.originX.toDouble())))
+                .put("originY",bioRaw.optDouble("origin_y",bioRaw.optDouble("originY",fallback.biomechanics.originY.toDouble())))
+                .put("insertionFraction",bioRaw.optDouble("insertion_fraction",bioRaw.optDouble("insertionFraction",fallback.biomechanics.insertionFraction.toDouble())))
+                .put("resistanceTorqueNote",bioRaw.optString("resistance_torque_note",bioRaw.optString("resistanceTorqueNote")))
+                .put("muscleActionNote",bioRaw.optString("muscle_action_note",bioRaw.optString("muscleActionNote")))
+                .put("peakArmNote",bioRaw.optString("peak_arm_note",bioRaw.optString("peakArmNote")))
+                .put("formulaNote",bioRaw.optString("formula_note",bioRaw.optString("formulaNote")))
+            AnalyzedExerciseCodec.decodeSpec(norm,trimmed,joint,direction,primeZh.joinToString(" · "))
+        } else fallback.biomechanics
+        val steps=r.optJSONArray("steps")?.let{ a ->
+            List(a.length()){ i ->
+                val so=a.getJSONObject(i)
+                LessonStep(so.optString("title","步骤${i+1}"),so.optString("body"))
+            }.filter{it.body.isNotBlank()}
+        }.orEmpty().ifEmpty{fallback.steps}
+        val cues=r.optJSONArray("cues")?.let{ a -> List(a.length()){a.optString(it)}.filter{it.isNotBlank()} }.orEmpty().ifEmpty{fallback.cues}
+        val cits=r.optJSONArray("citations")?.let{ a ->
+            List(a.length()){ i ->
+                val co=a.getJSONObject(i)
+                Proof(
+                    co.optString("section",co.optString("source",joint)),
+                    co.optString("locator","AI"),
+                    co.optString("excerpt")
+                )
+            }.filter{it.excerpt.isNotBlank()}
+        }.orEmpty().ifEmpty{fallback.citations}
+        AnalyzedExercise(
+            id="AI."+trimmed.hashCode().toUInt().toString(16),
+            name=r.optString("name").ifBlank{trimmed},
+            en=r.optString("en").ifBlank{fallback.en},
+            region=region,
+            joint=joint,
+            direction=direction,
+            refFig=refFig,
+            primeZh=primeZh,
+            synergistZh=synZh,
+            stabilizerZh=stabZh,
+            compensationZh=compZh,
+            biomechanics=bio,
+            steps=steps,
+            cues=cues,
+            citations=cits
+        )
+    } catch(x:kotlinx.coroutines.CancellationException){
+        throw x
+    } catch(_:Exception){
+        fallback
+    }
+}

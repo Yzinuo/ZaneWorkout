@@ -6,7 +6,7 @@
     "models": "node models.mjs",
     "plates": "node plates.mjs",
     "review": "node review-motions.mjs Male && node review-motions.mjs Female && node motion-gallery.mjs",
-    "motions": "node check-poses.mjs && node rig.mjs && node batch.mjs && node check-rig.mjs"
+    "motions": "node check-poses.mjs && node rig.mjs && node batch.mjs && node check-rig.mjs && node check-clipping.mjs"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",

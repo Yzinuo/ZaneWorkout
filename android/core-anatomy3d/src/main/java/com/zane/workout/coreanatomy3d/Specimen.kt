@@ -45,7 +45,8 @@ private val surfaceMuscles=Regex("胸大肌|斜方肌|背阔肌|三角肌|臀大
 internal class Specimen(
     texture:TextureView, private val provider:AnatomyAssetProvider, private val fig:String,
     private val nodes:Map<Int,Node>, private var binding:Binding, private val onPick:(Int)->Unit, private val onAnchor:(Offset?)->Unit,
-    private val motion:Motion?, private val onPresented:()->Unit
+    private val motion:Motion?, private val onPresented:()->Unit,
+    private val onPullLine:(PullLine?)->Unit = {}
 ):UiHelper.RendererCallback {
     companion object { init { Filament.init(); Gltfio.init() } }
     private var started=android.os.SystemClock.elapsedRealtime()
@@ -91,6 +92,9 @@ internal class Specimen(
     private var height=0
     private var dirty=6
     private var lastTime=-1f
+    private var lastActivationKey=-1
+    private var isErrorMode=false
+    private var showForceLines=false
     private var marked:Int?=null
     private var pose=framing(binding.prime,binding.normal.yaw)
     private var target=pose
@@ -223,6 +227,12 @@ internal class Specimen(
         return Pose(m.x,m.y,m.z,m.size*fit/(2*tan(PI/10)),Math.toRadians(m.yaw),Math.toRadians(m.pitch))
     }
     fun bind(value:Binding){binding=value}
+    fun setForceLines(enabled:Boolean){
+        if(showForceLines!=enabled){
+            showForceLines=enabled
+            dirty=max(dirty,3)
+        }
+    }
     fun mode(enabled:Boolean){
         if(moving==enabled)return
         generation++
@@ -233,6 +243,7 @@ internal class Specimen(
         clearMotionFence()
         motionPresented=false
         moving=enabled
+        lastActivationKey=-1
         if(enabled && motion!=null){
             // Never interpolate from the magnified anatomy view through the first rep.
             pose=moveCamera(motion)
@@ -262,6 +273,8 @@ internal class Specimen(
         extraDiscomfort:Set<Int> = emptySet()
     ) {
         marked=id
+        isErrorMode=error
+        lastActivationKey=-1
         val preset=if(error) binding.compare else binding.normal
         val customMarked=extraCompensating+extraDiscomfort
         if(focus) {
@@ -311,14 +324,65 @@ internal class Specimen(
         dirty=6
     }
     private fun focusDeep(id:Int)=nodes[id]?.zh in setOf("腹直肌","腰大肌","冈下肌","腹横肌","臀中肌","臀小肌","大收肌","腰方肌","肱肌")
-    private fun anchor(p:Pose,n:Node):Offset? {
-        val dx=n.x-p.x; val dy=n.y-p.y; val dz=n.z-p.z
+    private fun anchorPoint(p:Pose,x:Double,y:Double,z:Double):Offset? {
+        val dx=x-p.x; val dy=y-p.y; val dz=z-p.z
         val radial=dx*sin(p.yaw)+dz*cos(p.yaw)
         val depth=p.distance-radial*cos(p.pitch)-dy*sin(p.pitch)
         if(depth<.3) return null
         val scale=height*.5/(depth*tan(PI/10))
         return Offset((width*.5+(dx*cos(p.yaw)-dz*sin(p.yaw))*scale).toFloat(),
             (height*.5-(dy*cos(p.pitch)-radial*sin(p.pitch))*scale).toFloat())
+    }
+    private fun anchor(p:Pose,n:Node):Offset? = anchorPoint(p,n.x,n.y,n.z)
+    private fun primePullEndpoints():Triple<DoubleArray,DoubleArray,String>? {
+        val id=binding.prime.firstOrNull() ?: return null
+        val n=nodes[id] ?: return null
+        val zh=n.zh
+        val sx=if(n.x>=0) 1.0 else -1.0
+        val pts=when {
+            zh.contains("胸大肌") -> doubleArrayOf(n.x-sx*5.5, n.y+1.0, n.z+0.8, n.x+sx*5.8, n.y+0.8, n.z-0.5)
+            zh.contains("背阔肌") || zh.contains("大圆肌") -> doubleArrayOf(n.x-sx*4.0, n.y-6.5, n.z-0.5, n.x+sx*4.8, n.y+6.0, n.z+0.5)
+            zh.contains("三角肌") -> doubleArrayOf(n.x-sx*2.8, n.y+3.8, n.z, n.x+sx*2.0, n.y-4.8, n.z)
+            zh.contains("斜方肌") || zh.contains("菱形肌") -> doubleArrayOf(n.x-sx*4.2, n.y+1.2, n.z-0.6, n.x+sx*4.5, n.y-0.8, n.z+0.4)
+            zh.contains("肱二头") || zh.contains("肱肌") || zh.contains("肱三头") -> doubleArrayOf(n.x, n.y+6.2, n.z, n.x, n.y-6.2, n.z)
+            zh.contains("腹直肌") || zh.contains("腹外斜") -> doubleArrayOf(n.x, n.y-7.0, n.z+0.6, n.x, n.y+7.0, n.z+0.6)
+            zh.contains("臀大肌") || zh.contains("臀中肌") -> doubleArrayOf(n.x-sx*2.5, n.y+4.2, n.z-0.8, n.x+sx*3.2, n.y-4.2, n.z+0.4)
+            zh.contains("股") || zh.contains("半腱") || zh.contains("半膜") -> doubleArrayOf(n.x, n.y+8.5, n.z, n.x, n.y-8.5, n.z)
+            zh.contains("腓肠") || zh.contains("比目鱼") -> doubleArrayOf(n.x, n.y+6.5, n.z, n.x, n.y-6.5, n.z)
+            else -> doubleArrayOf(n.x, n.y+5.0, n.z, n.x, n.y-5.0, n.z)
+        }
+        return Triple(doubleArrayOf(pts[0],pts[1],pts[2]), doubleArrayOf(pts[3],pts[4],pts[5]), zh)
+    }
+    private fun updateMuscleActivation(progress:Float) {
+        if(binding.symptom || binding.stretching || isErrorMode) return
+        val quantized=((progress.coerceIn(0f,1f)*200f).toInt())*2 + (if(moving) 1 else 0)
+        if(quantized==lastActivationKey) return
+        lastActivationKey=quantized
+        val active=moving || progress>0.005f
+        val base=Paper.prime
+        val readout=MuscleActivation.evaluate(progress,floatArrayOf(base.red,base.green,base.blue),Paper.dark)
+        val syn=Paper.assist
+        val synBoost=0.88f+0.18f*readout.contraction
+        for((_,part) in parts) {
+            if(part.hidden) continue
+            val nid=part.node.id
+            if(nid in binding.prime) {
+                val rgb=if(active) readout.primeRgb else floatArrayOf(base.red,base.green,base.blue)
+                part.material.setParameter("baseColorFactor",Colors.RgbaType.SRGB,rgb[0],rgb[1],rgb[2],1f)
+                val em=if(active) readout.emissive else 0f
+                runCatching {
+                    part.material.setParameter("emissiveFactor",rgb[0]*em,rgb[1]*em,rgb[2]*em)
+                }
+            } else if(nid in binding.synergist && active) {
+                part.material.setParameter(
+                    "baseColorFactor",Colors.RgbaType.SRGB,
+                    (syn.red*synBoost).coerceIn(0f,1f),
+                    (syn.green*synBoost).coerceIn(0f,1f),
+                    (syn.blue*synBoost).coerceIn(0f,1f),
+                    1f
+                )
+            }
+        }
     }
     fun flip(){target=target.copy(yaw=target.yaw+PI,pitch=0.0)}
     fun orient(degrees:Int){
@@ -357,11 +421,23 @@ internal class Specimen(
             }
             lastTime=progress
         }
+        updateMuscleActivation(progress)
         with(pose) {
             val r=distance*cos(pitch)
             camera.lookAt(x+r*sin(yaw),y+distance*sin(pitch),z+r*cos(yaw),x,y,z,0.0,1.0,0.0)
         }
         onAnchor(if(moving)null else marked?.let { nodes[it] }?.let { anchor(pose,it) })
+        if(showForceLines && !moving && !binding.symptom && !isErrorMode) {
+            val ep=primePullEndpoints()
+            val p0=ep?.let { anchorPoint(pose,it.first[0],it.first[1],it.first[2]) }
+            val p1=ep?.let { anchorPoint(pose,it.second[0],it.second[1],it.second[2]) }
+            if(ep!=null && p0!=null && p1!=null) {
+                val readout=MuscleActivation.evaluate(progress,floatArrayOf(Paper.prime.red,Paper.prime.green,Paper.prime.blue),Paper.dark)
+                onPullLine(PullLine(p0,p1,readout.phase,ep.third))
+            } else onPullLine(null)
+        } else {
+            onPullLine(null)
+        }
         renderer.render(view)
         renderer.endFrame()
         if(moving && dynamic.size==2 && !motionPresented && firstMotionFrame==null){
