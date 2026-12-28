@@ -55,6 +55,7 @@ func (s *Server) Router() *gin.Engine {
 	r.POST("/v1/diagnose", s.handleDiagnose)
 	r.POST("/v1/followup", s.handleFollowup)
 	r.POST("/v1/rag/ask", s.handleRAGAsk)
+	r.POST("/v1/plans/generate", s.handleGeneratePlan)
 	r.POST("/v1/llm/verify", s.handleVerifyKey)
 
 	r.GET("/v1/workout/sessions", s.handleListSessions)

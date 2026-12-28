@@ -15,8 +15,8 @@ class AtlasTest {
         fun waitFor(text:String){
             compose.waitUntil(20000){compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()}
         }
-        waitFor("动作解剖库")
-        compose.onNodeWithText("动作解剖库").performClick()
+        waitFor("动作")
+        compose.onNodeWithText("动作").performClick()
         waitFor("3D 动画")
         compose.onNodeWithText("3D 动画").performClick()
         compose.onNodeWithText("高位下拉").performClick()
@@ -38,8 +38,8 @@ class AtlasTest {
         fun waitText(value:String) {
             compose.waitUntil(25000){compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()}
         }
-        waitText("动作解剖库")
-        compose.onNodeWithText("动作解剖库").performClick()
+        waitText("动作")
+        compose.onNodeWithText("动作").performClick()
         compose.waitUntil(10000){compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()}
         compose.onNode(hasSetTextAction()).performTextReplacement("Bulgarian")
         waitText("保加利亚分腿蹲")
@@ -98,8 +98,8 @@ class AtlasTest {
                 }
             }
         }
-        compose.waitUntil(15000) { compose.onAllNodesWithText("动作解剖库").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("动作解剖库").performClick()
+        compose.waitUntil(15000) { compose.onAllNodesWithText("动作").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("动作").performClick()
         val search=hasSetTextAction()
         compose.waitUntil(10000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
         for((query,target) in listOf("高位下拉" to "高位下拉","杠铃卧推" to "杠铃卧推",

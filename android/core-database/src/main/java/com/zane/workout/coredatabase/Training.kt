@@ -3,6 +3,7 @@ package com.zane.workout.coredatabase
 import android.content.Context
 import androidx.room.Room
 import com.zane.workout.coredatabase.TrainingDb.*
+import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -24,8 +25,13 @@ data class SetLine(val kg:String="",val reps:String="",val done:Boolean=false,va
     }
 }
 fun kgText(grams:Long)=grams.toBigDecimal().movePointLeft(3).stripTrailingZeros().toPlainString()
+fun estimateEpley1Rm(weightKg:Double, reps:Int):Double =
+    if(weightKg<=0.0 || reps<=0) 0.0 else if(reps<=1) weightKg else weightKg*(1.0+reps/30.0)
+
 data class Lift(val fig:String,val goal:String="8-12",val sets:List<SetLine> = List(3){SetLine()},
-                val id:String=UUID.randomUUID().toString()):java.io.Serializable{
+                val id:String=UUID.randomUUID().toString(),
+                val targetKg:String="",
+                val targetNote:String=""):java.io.Serializable{
     val completed get()=sets.count { it.done && !it.warmup }
     val workingTotal get()=sets.count { !it.warmup }
     val allDone get()=workingTotal>0 && completed==workingTotal
@@ -38,7 +44,7 @@ data class Lift(val fig:String,val goal:String="8-12",val sets:List<SetLine> = L
         val blank=sets.indexOfLast{it==SetLine()}
         return if(workingTotal<=1 || blank<0)this else copy(sets=sets.filterIndexed{i,_->i!=blank})
     }
-    fun replaceWith(newFig:String)=copy(fig=newFig,sets=sets.map{SetLine(warmup=it.warmup)})
+    fun replaceWith(newFig:String)=copy(fig=newFig,sets=sets.map{SetLine(warmup=it.warmup)},targetKg="",targetNote="")
 }
 data class Session(val date:String,val template:String="",val ordinal:Int=0,val title:String="自由训练",
                    val lifts:List<Lift> = emptyList(),val doneStretches:Set<String> = emptySet()):java.io.Serializable{
@@ -92,7 +98,8 @@ data class Diary(val date:String,val days:Map<String,Session>,val notes:Map<Stri
             for(lift in day.lifts){
                 val sets=JSONArray()
                 for(s in lift.sets)sets.put(JSONObject().put("kg",s.kg).put("reps",s.reps).put("done",s.done).put("warmup",s.warmup))
-                items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal).put("sets",sets))
+                items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal)
+                    .put("targetKg",lift.targetKg).put("targetNote",lift.targetNote).put("sets",sets))
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
                 .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items)
@@ -118,7 +125,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         @Volatile private var instance:Training?=null
         fun open(context:Context):Training=instance ?: synchronized(this) {
             instance ?: create(context,Room.databaseBuilder(context.applicationContext,TrainingDb::class.java,"training.db")
-                .addMigrations(TrainingDb.MIGRATION_1_2,TrainingDb.MIGRATION_2_3).build())
+                .addMigrations(TrainingDb.MIGRATION_1_2,TrainingDb.MIGRATION_2_3,TrainingDb.MIGRATION_3_4).build())
                 .also {instance=it}
         }
         fun create(context:Context,db:TrainingDb)=Training(context.applicationContext,db,loadCatalog(context.assets))
@@ -243,7 +250,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         val logs=dao.logs().groupBy{it.itemId}
         val items=dao.items().groupBy{it.date}
         val sessions=dao.sessions().associate{ d->d.date to Session(d.date,d.template,d.ordinal,d.title,
-            items[d.date].orEmpty().map { i->Lift(i.fig,i.goal,logs.getValue(i.id).map{SetLine(it.weight,it.reps,it.done,it.warmup)},i.id) },
+            items[d.date].orEmpty().map { i->Lift(i.fig,i.goal,logs.getValue(i.id).map{SetLine(it.weight,it.reps,it.done,it.warmup)},i.id,i.targetKg,i.targetNote) },
             d.doneStretches.split(',').filter{it.isNotEmpty()}.toSet())}
         val custom=dao.days().filter{it.code.startsWith(CUSTOM)}.mapNotNull{
             runCatching{parseDay(JSONObject(it.json))}.getOrNull()
@@ -297,6 +304,35 @@ class Training private constructor(private val context:Context,val db:TrainingDb
         edit(next)
         return true
     }
+    private val aiPlansFile = File(context.filesDir, "ai_plans_v1.json")
+    private val aiPlansState = MutableStateFlow(loadAiPlans())
+    val aiPlans = aiPlansState.asStateFlow()
+
+    private fun loadAiPlans():List<AiPlan> = runCatching {
+        if(!aiPlansFile.exists()) return emptyList()
+        val arr=JSONArray(aiPlansFile.readText(Charsets.UTF_8))
+        arr.objects().mapNotNull(::parseAiPlan)
+    }.getOrDefault(emptyList())
+
+    private fun writeAiPlans(list:List<AiPlan>){
+        val arr=JSONArray(list.map(::aiPlanToJson))
+        queue {
+            runCatching { aiPlansFile.writeText(arr.toString(), Charsets.UTF_8) }
+        }
+    }
+
+    @Synchronized fun saveAiPlan(plan:AiPlan){
+        val next=listOf(plan) + aiPlansState.value.filterNot{it.id==plan.id}
+        aiPlansState.value=next
+        writeAiPlans(next)
+    }
+
+    @Synchronized fun deleteAiPlan(id:String){
+        val next=aiPlansState.value.filterNot{it.id==id}
+        aiPlansState.value=next
+        writeAiPlans(next)
+    }
+
     fun awaitWrites(){writer.submit{}.get()}
     fun closeForTest(){awaitWrites();writer.shutdown();db.close()}
     private fun persist(day:Session){
@@ -309,6 +345,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             day.lifts.forEachIndexed { index,lift->
                 dao.item(WorkoutExerciseItem().apply{
                     id=lift.id;date=day.date;fig=lift.fig;position=index;goal=lift.goal
+                    targetKg=lift.targetKg;targetNote=lift.targetNote
                 })
                 dao.sets(lift.sets.mapIndexed { i,s->WorkoutSetLog().apply{
                     itemId=lift.id;position=i;weight=s.kg;reps=s.reps;done=s.done;warmup=s.warmup
@@ -341,7 +378,8 @@ class Training private constructor(private val context:Context,val db:TrainingDb
             for(lift in day.lifts){
                 val sets=JSONArray()
                 for(s in lift.sets)sets.put(JSONObject().put("kg",s.kg).put("reps",s.reps).put("done",s.done).put("warmup",s.warmup))
-                items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal).put("sets",sets))
+                items.put(JSONObject().put("fig",lift.fig).put("id",lift.id).put("goal",lift.goal)
+                    .put("targetKg",lift.targetKg).put("targetNote",lift.targetNote).put("sets",sets))
             }
             entries.put(JSONObject().put("date",day.date).put("template",day.template).put("dayIndex",day.ordinal)
                 .put("title",day.title).put("volumeKg",kgText(day.volume)).put("items",items)
@@ -369,7 +407,7 @@ class Training private constructor(private val context:Context,val db:TrainingDb
                     }
                 }.ifEmpty { listOf(SetLine()) }
                 val id=item.optString("id").ifBlank{UUID.randomUUID().toString()}
-                add(Lift(fig,item.optString("goal").ifBlank{"8-12"},parsedSets,id))
+                add(Lift(fig,item.optString("goal").ifBlank{"8-12"},parsedSets,id,item.optString("targetKg"),item.optString("targetNote")))
             }
         }
         val stretchesArr=o.optJSONArray("doneStretches") ?: JSONArray()
@@ -631,3 +669,177 @@ fun Diary.localDigest28d(exercises:Map<String,Exercise>):String{
         append("。")
     }
 }
+
+data class AiPlanCitation(val source:String,val section:String,val locator:String,val excerpt:String)
+data class AiPlanWebSource(val title:String,val url:String,val domain:String,val snippet:String)
+data class AiPlanItem(
+    val fig:String,
+    val name:String,
+    val equipment:String,
+    val sets:Int,
+    val reps:String,
+    val intensityPct:Double,
+    val rpe:String,
+    val basis1RmKg:Double,
+    val recommendedKg:String,
+    val weightNote:String,
+    val cue:String
+)
+data class AiPlanDay(
+    val week:Int,
+    val dayIndex:Int,
+    val phase:String,
+    val title:String,
+    val focus:String,
+    val items:List<AiPlanItem>
+)
+data class AiPlan(
+    val id:String,
+    val name:String,
+    val goalTag:String,
+    val weeks:Int,
+    val summary:String,
+    val principle:String,
+    val createdAt:String,
+    val days:List<AiPlanDay>,
+    val citations:List<AiPlanCitation> = emptyList(),
+    val webSources:List<AiPlanWebSource> = emptyList()
+)
+
+fun buildAiTargetNote(item:AiPlanItem, phase:String=""):String {
+    val pctText=if(item.intensityPct in 30.0..105.0){
+        val r=Math.round(item.intensityPct*10.0)/10.0
+        if(kotlin.math.abs(r-Math.round(r))<0.05) "${Math.round(r)}% 1RM" else "${r}% 1RM"
+    } else ""
+    return when{
+        item.recommendedKg.isNotBlank() -> listOf(
+            "推荐 ${item.recommendedKg} kg",
+            pctText,
+            phase.takeIf{it.isNotBlank()}.orEmpty()
+        ).filter{it.isNotBlank()}.joinToString(" · ")
+        item.weightNote.isNotBlank() -> item.weightNote
+        else -> listOf(item.rpe.ifBlank{"RPE 8"}, "首组试重").joinToString(" · ")
+    }
+}
+
+fun AiPlanDay.toSession(date:String, plan:AiPlan):Session = Session(
+    date=date,
+    template="",
+    ordinal=dayIndex,
+    title=if(plan.weeks>1)"W$week · $title" else title,
+    lifts=items.map{it->
+        Lift(
+            fig=it.fig,
+            goal=it.reps.ifBlank{"8-12"},
+            sets=List(it.sets.coerceIn(1,12)){SetLine()},
+            targetKg=it.recommendedKg,
+            targetNote=buildAiTargetNote(it, phase)
+        )
+    }
+)
+
+fun Diary.historyStatsJson(exercises:Map<String,Exercise>):JSONArray {
+    val arr=JSONArray()
+    val figs=history.flatMap{it.lifts}.filter{it.completed>0}.map{it.fig}.distinct()
+    for(fig in figs){
+        val ex=exercises[fig] ?: continue
+        val st=exerciseStats(fig) ?: continue
+        arr.put(JSONObject()
+            .put("fig",fig)
+            .put("name",ex.zh)
+            .put("est_1rm_kg",Math.round(st.best1RmKg*10.0)/10.0)
+            .put("best_weight_kg",Math.round(st.bestWeightKg*10.0)/10.0)
+            .put("last_best",st.lastBestLabel)
+            .put("sessions",st.sessions))
+    }
+    return arr
+}
+
+fun Diary.rolling7dSummary(exercises:Map<String,Exercise>):String =
+    rolling7DayLoad(exercises).joinToString("，"){it->
+        val ago=when(it.daysSinceLast){null->"未练";0->"今天";1->"昨天";else->"${it.daysSinceLast}天前"}
+        "${it.region}${it.workingSets7d}组($ago)"
+    }
+
+private fun aiPlanToJson(p:AiPlan):JSONObject = JSONObject()
+    .put("id",p.id)
+    .put("name",p.name)
+    .put("goalTag",p.goalTag)
+    .put("weeks",p.weeks)
+    .put("summary",p.summary)
+    .put("principle",p.principle)
+    .put("createdAt",p.createdAt)
+    .put("days",JSONArray(p.days.map{d->
+        JSONObject()
+            .put("week",d.week)
+            .put("dayIndex",d.dayIndex)
+            .put("phase",d.phase)
+            .put("title",d.title)
+            .put("focus",d.focus)
+            .put("items",JSONArray(d.items.map{it->
+                JSONObject()
+                    .put("fig",it.fig)
+                    .put("name",it.name)
+                    .put("equipment",it.equipment)
+                    .put("sets",it.sets)
+                    .put("reps",it.reps)
+                    .put("intensityPct",it.intensityPct)
+                    .put("rpe",it.rpe)
+                    .put("basis1RmKg",it.basis1RmKg)
+                    .put("recommendedKg",it.recommendedKg)
+                    .put("weightNote",it.weightNote)
+                    .put("cue",it.cue)
+            }))
+    }))
+    .put("citations",JSONArray(p.citations.map{c->
+        JSONObject().put("source",c.source).put("section",c.section).put("locator",c.locator).put("excerpt",c.excerpt)
+    }))
+    .put("webSources",JSONArray(p.webSources.map{w->
+        JSONObject().put("title",w.title).put("url",w.url).put("domain",w.domain).put("snippet",w.snippet)
+    }))
+
+private fun parseAiPlan(o:JSONObject):AiPlan? = runCatching {
+    val days=o.optJSONArray("days")?.objects()?.map{d->
+        val items=d.optJSONArray("items")?.objects()?.map{it->
+            AiPlanItem(
+                fig=it.getString("fig"),
+                name=it.optString("name"),
+                equipment=it.optString("equipment"),
+                sets=it.optInt("sets",3),
+                reps=it.optString("reps","8-12"),
+                intensityPct=it.optDouble("intensityPct",0.0),
+                rpe=it.optString("rpe","RPE 8"),
+                basis1RmKg=it.optDouble("basis1RmKg",0.0),
+                recommendedKg=it.optString("recommendedKg"),
+                weightNote=it.optString("weightNote"),
+                cue=it.optString("cue")
+            )
+        }.orEmpty()
+        AiPlanDay(
+            week=d.optInt("week",1),
+            dayIndex=d.optInt("dayIndex",0),
+            phase=d.optString("phase"),
+            title=d.optString("title"),
+            focus=d.optString("focus"),
+            items=items
+        )
+    }.orEmpty()
+    val cits=o.optJSONArray("citations")?.objects()?.map{c->
+        AiPlanCitation(c.optString("source"),c.optString("section"),c.optString("locator"),c.optString("excerpt"))
+    }.orEmpty()
+    val webs=o.optJSONArray("webSources")?.objects()?.map{w->
+        AiPlanWebSource(w.optString("title"),w.optString("url"),w.optString("domain"),w.optString("snippet"))
+    }.orEmpty()
+    AiPlan(
+        id=o.getString("id"),
+        name=o.optString("name"),
+        goalTag=o.optString("goalTag"),
+        weeks=o.optInt("weeks",1),
+        summary=o.optString("summary"),
+        principle=o.optString("principle"),
+        createdAt=o.optString("createdAt"),
+        days=days,
+        citations=cits,
+        webSources=webs
+    )
+}.getOrNull()

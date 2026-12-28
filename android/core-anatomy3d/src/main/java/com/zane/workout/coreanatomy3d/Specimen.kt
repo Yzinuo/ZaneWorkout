@@ -397,12 +397,16 @@ internal class Specimen(
     override fun onDetachedFromSurface() {
         swap?.let(engine::destroySwapChain)
         swap=null
-        engine.flushAndWait()
+        if(!dead) engine.flush()
     }
     fun destroy() {
         if(dead) return
         dead=true
+        clearMotionFence()
+        ui.renderCallback=null
         ui.detach()
+        swap?.let(engine::destroySwapChain)
+        swap=null
         unload()
         resources.destroy()
         loader.destroy()

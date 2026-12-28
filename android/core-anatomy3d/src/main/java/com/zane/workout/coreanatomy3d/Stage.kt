@@ -90,7 +90,7 @@ import kotlinx.coroutines.*
             }
             if(failed) Stamp("模型加载失败 · 重试",true){attempt++}
         }
-        DisposableEffect(Unit){ onDispose { stage?.destroy() } }
+        DisposableEffect(Unit){ onDispose { val s = stage; stage = null; s?.destroy() } }
         val current=stage
         LaunchedEffect(current,sex,mode) {
             val engine=current ?: return@LaunchedEffect

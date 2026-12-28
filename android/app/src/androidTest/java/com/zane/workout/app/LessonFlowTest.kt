@@ -22,8 +22,8 @@ class LessonFlowTest {
             compose.waitUntil(20000){compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithText(label).performScrollTo().performClick()
         }
-        compose.waitUntil(20000){compose.onAllNodesWithText("动作解剖库").fetchSemanticsNodes().isNotEmpty()}
-        compose.onNodeWithText("动作解剖库").performClick()
+        compose.waitUntil(20000){compose.onAllNodesWithText("动作").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("动作").performClick()
         compose.waitUntil(10000){compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()}
         compose.onNode(hasSetTextAction()).performTextReplacement("杠铃卧推")
         compose.onNode(hasText("杠铃卧推") and !hasSetTextAction()).performClick()
@@ -53,8 +53,8 @@ class LessonFlowTest {
         fun waitText(label:String){
             compose.waitUntil(25000){compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()}
         }
-        waitText("动作解剖库")
-        compose.onNodeWithText("动作解剖库").performClick()
+        waitText("动作")
+        compose.onNodeWithText("动作").performClick()
         compose.waitUntil(10000){compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()}
         compose.onNode(hasSetTextAction()).performTextReplacement("Pec Deck")
         waitText("蝴蝶机夹胸")

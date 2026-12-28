@@ -6,6 +6,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -50,12 +53,16 @@ private val stretchPlateCache = LruCache<String, ImageBitmap>(8)
 
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         Text(s.title,style=Paper.title,modifier=Modifier.weight(1f))
-        Text(s.dose,style=Paper.number.copy(fontSize=14.sp),color=Paper.muted)
+        Box(
+            Modifier.clip(Paper.pill).background(Paper.inset).padding(horizontal=10.dp,vertical=4.dp)
+        ){
+            Text(s.dose,style=Paper.number.copy(fontSize=12.5.sp,fontWeight=FontWeight.SemiBold),color=Paper.ink)
+        }
     }
-    Row(Modifier.fillMaxWidth().padding(top=2.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically){
-        Box(Modifier.size(7.dp).background(Paper.positive))
-        Spacer(Modifier.width(6.dp))
-        Text(s.group,style=Paper.caption.copy(fontSize=13.sp),color=Paper.positive,modifier=Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().padding(top=4.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.size(7.dp).clip(CircleShape).background(Paper.positive))
+        Spacer(Modifier.width(7.dp))
+        Text(s.group,style=Paper.caption.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.positive,modifier=Modifier.weight(1f))
         if(alternate!=null){
             QuietAction("换姿势 ⇄",color=Paper.ink,align=Alignment.CenterEnd){s=alternate}
         }
@@ -63,59 +70,65 @@ private val stretchPlateCache = LruCache<String, ImageBitmap>(8)
 
     val stageHeight=(LocalConfiguration.current.screenHeightDp*.39f).coerceIn(240f,340f).dp
     val paperBg=if(Paper.dark) Color(0xFFF3EFE6) else Color(0xFFFFFFFF)
-    Box(
-        Modifier.fillMaxWidth().height(stageHeight)
-            .clip(Paper.card)
-            .background(paperBg)
-            .border(1.dp,Paper.rule,Paper.card)
-            .clickable(enabled=plate!=null){zoomed=true},
-        contentAlignment=Alignment.Center
+    StudioCard(
+        modifier=Modifier.fillMaxWidth().height(stageHeight),
+        shape=Paper.card,
+        containerColor=paperBg,
+        contentPadding=PaddingValues(0.dp),
+        elevation=if(Paper.dark) 0.dp else 8.dp,
+        onClick=if(plate!=null) ({zoomed=true}) else null
     ){
-        val img=plate
-        if(img!=null){
-            Image(
-                bitmap=img,
-                contentDescription=s.title+"动作与牵拉肌群示范图",
-                contentScale=ContentScale.Fit,
-                modifier=Modifier.fillMaxSize().padding(8.dp)
-            )
-            Text(
-                "点图放大",
-                style=Paper.micro.copy(fontSize=10.5.sp),
-                color=Color(0xFF5D554A),
-                modifier=Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                    .background(Color(0xE8FAF7F1),Paper.corner)
-                    .border(1.dp,Color(0xFFD6CEC0),Paper.corner)
-                    .padding(horizontal=7.dp,vertical=3.dp)
-            )
-        } else {
-            Text("载入示范图…",style=Paper.caption,color=Paper.muted)
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+            val img=plate
+            if(img!=null){
+                Image(
+                    bitmap=img,
+                    contentDescription=s.title+"动作与牵拉肌群示范图",
+                    contentScale=ContentScale.Fit,
+                    modifier=Modifier.fillMaxSize().padding(10.dp)
+                )
+                Text(
+                    "点图放大",
+                    style=Paper.micro.copy(fontSize=10.5.sp),
+                    color=Color(0xFF5D554A),
+                    modifier=Modifier.align(Alignment.BottomEnd).padding(10.dp)
+                        .clip(Paper.pill)
+                        .background(Color(0xECFAF7EE))
+                        .padding(horizontal=10.dp,vertical=4.dp)
+                )
+            } else {
+                Text("载入示范图…",style=Paper.caption,color=Paper.muted)
+            }
         }
     }
 
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(top=14.dp,bottom=8.dp)){
-        Text(s.cue,style=MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.height(10.dp))
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(top=16.dp,bottom=8.dp)){
+        Text(s.cue,style=MaterialTheme.typography.bodyLarge,color=Paper.ink)
+        Spacer(Modifier.height(12.dp))
         val warn=s.warning.trimEnd('。',' ')
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top){
-            Box(Modifier.padding(top=3.dp).width(2.dp).height(16.dp).background(Paper.warning))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(Paper.warnFill)
+                .padding(horizontal=12.dp,vertical=10.dp),
+            verticalAlignment=Alignment.CenterVertically
+        ){
+            Box(Modifier.size(6.dp).clip(CircleShape).background(Paper.warning))
             Spacer(Modifier.width(8.dp))
-            Text("$warn。痛感即停。",style=Paper.caption.copy(fontSize=13.sp,lineHeight=19.sp),color=Paper.warning)
+            Text("$warn。痛感即停。",style=Paper.caption.copy(fontSize=12.5.sp,lineHeight=18.sp),color=Paper.warning)
         }
-        Spacer(Modifier.height(12.dp));Rule()
+        Spacer(Modifier.height(12.dp))
         val ref=s.source.replace(Regex("\\s*·\\s*第\\s*(\\d+)\\s*页")," p.$1")
-        Text("$ref · 关节活动表 p.${s.jointPage}",style=Paper.caption,color=Paper.muted,
-            modifier=Modifier.padding(top=8.dp))
+        Text("$ref · 关节活动表 p.${s.jointPage}",style=Paper.caption,color=Paper.tertiary)
         if(onToggleDone!=null || onNext!=null){
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 if(onToggleDone!=null){
                     OutlineAction(
                         text=if(done)"✓ 已完成" else "标记完成",
                         selected=done,
                         activeColor=Paper.positive,
-                        visualHeight=48.dp,
+                        visualHeight=50.dp,
                         modifier=Modifier.weight(1f),
                         fillWidth=true,
                         onClick=onToggleDone
@@ -167,14 +180,15 @@ private val stretchPlateCache = LruCache<String, ImageBitmap>(8)
                     contentDescription=title,
                     contentScale=ContentScale.Fit,
                     modifier=Modifier.fillMaxSize()
-                        .background(Color(0xFFFAF7F1),Paper.card)
+                        .clip(Paper.card)
+                        .background(Color(0xFFFAF7EE))
                         .graphicsLayer(
                             scaleX=scale,
                             scaleY=scale,
                             translationX=offset.x,
                             translationY=offset.y
                         )
-                        .padding(8.dp)
+                        .padding(10.dp)
                 )
             }
             Row(
@@ -182,11 +196,11 @@ private val stretchPlateCache = LruCache<String, ImageBitmap>(8)
                     .statusBarsPadding().padding(horizontal=16.dp,vertical=10.dp),
                 verticalAlignment=Alignment.CenterVertically
             ){
-                Text(title,style=Paper.subtitle,color=Color(0xFFF3EFE6),modifier=Modifier.weight(1f))
+                Text(title,style=Paper.subtitle,color=Color(0xFFFAF7EE),modifier=Modifier.weight(1f))
                 Text(
                     "关闭",
                     style=Paper.label,
-                    color=Color(0xFFF3EFE6),
+                    color=Color(0xFFFAF7EE),
                     modifier=Modifier.heightIn(min=48.dp).clickable(onClick=close)
                         .padding(horizontal=12.dp,vertical=12.dp)
                 )
@@ -194,7 +208,7 @@ private val stretchPlateCache = LruCache<String, ImageBitmap>(8)
             Text(
                 "双指缩放 · 双击放大或复原",
                 style=Paper.caption,
-                color=Color(0xFFBBB2A2),
+                color=Color(0xFFBBB6AC),
                 modifier=Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom=18.dp)
             )
         }

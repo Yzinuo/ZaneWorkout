@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -71,7 +73,12 @@ fun exercisePlateRes(fig:String):Int = plates[(fig.takeLast(3).toIntOrNull() ?: 
 internal fun Exercise.plate()=exercisePlateRes(fig)
 
 @Composable internal fun SafetyNotice(){
-    Text(STOP,Modifier.fillMaxWidth().background(Paper.warnFill).padding(14.dp),style=Paper.label,color=Paper.warning)
+    Text(
+        STOP,
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Paper.warnFill).padding(14.dp),
+        style=Paper.label,
+        color=Paper.warning
+    )
 }
 
 @Composable fun Atlas(
@@ -140,34 +147,48 @@ internal fun Exercise.plate()=exercisePlateRes(fig)
     val danger=redFlag(query)
     val risks=results.filter {it.kind==Match.RISK}
     val ordinary=results.filterNot {it.kind==Match.RISK}
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Paper.canvas)) {
         if(danger)Box(Modifier.padding(horizontal=Paper.gutter,vertical=8.dp)){SafetyNotice()}
-        Row(Modifier.fillMaxWidth().padding(horizontal=Paper.gutter,vertical=10.dp).padding(top=4.dp),
-            verticalAlignment=Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal=Paper.gutter,vertical=10.dp).padding(top=2.dp),
+            verticalAlignment=Alignment.CenterVertically
+        ) {
             Text("动作解剖库",style=Paper.display,modifier=Modifier.weight(1f))
             OutlineAction("问全书"){openCoach("ask")}
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal=Paper.gutter).clip(Paper.corner)
-            .background(Paper.inset).border(1.dp,Paper.rule,Paper.corner).heightIn(min=48.dp),
-            verticalAlignment=Alignment.CenterVertically) {
-            Canvas(Modifier.padding(start=12.dp,end=10.dp).size(18.dp)) {
-                drawCircle(Paper.muted,size.width*.33f,center=Offset(size.width*.41f,size.height*.41f),style=Stroke(1.5.dp.toPx()))
-                drawLine(Paper.muted,Offset(size.width*.66f,size.height*.66f),Offset(size.width*.96f,size.height*.96f),1.5.dp.toPx())
+        StudioCard(
+            modifier=Modifier.fillMaxWidth().padding(horizontal=Paper.gutter),
+            shape=Paper.pill,
+            containerColor=Paper.elevated,
+            contentPadding=PaddingValues(start=16.dp,end=8.dp,top=2.dp,bottom=2.dp),
+            elevation=if(Paper.dark) 0.dp else 8.dp
+        ){
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp), verticalAlignment=Alignment.CenterVertically) {
+                Canvas(Modifier.padding(end=10.dp).size(18.dp)) {
+                    drawCircle(Paper.muted,size.width*.33f,center=Offset(size.width*.41f,size.height*.41f),style=Stroke(1.7.dp.toPx()))
+                    drawLine(Paper.muted,Offset(size.width*.66f,size.height*.66f),Offset(size.width*.96f,size.height*.96f),1.7.dp.toPx(),StrokeCap.Round)
+                }
+                BasicTextField(
+                    query,
+                    {query=it},
+                    modifier=Modifier.weight(1f).heightIn(min=46.dp),
+                    singleLine=true,
+                    textStyle=Paper.label.copy(fontSize=15.sp,color=Paper.ink),
+                    cursorBrush=SolidColor(Paper.action),
+                    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+                    keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}),
+                    decorationBox={ field -> Box(contentAlignment=Alignment.CenterStart) {
+                        if(query.isEmpty()) Text("搜动作、肌群或器械",style=Paper.label,color=Paper.muted)
+                        field()
+                    } }
+                )
+                if(query.isNotEmpty()) QuietAction("清空",color=Paper.muted,align=Alignment.Center,modifier=Modifier.padding(horizontal=10.dp)){query=""}
             }
-            BasicTextField(query,{query=it},modifier=Modifier.weight(1f).heightIn(min=46.dp),
-                singleLine=true,textStyle=Paper.label.copy(fontSize=15.sp,color=Paper.ink),cursorBrush=SolidColor(Paper.action),
-                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
-                keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}),
-                decorationBox={ field -> Box(contentAlignment=Alignment.CenterStart) {
-                    if(query.isEmpty())Text("搜动作、肌群或器械",style=Paper.label,color=Paper.muted)
-                    field()
-                } })
-            if(query.isNotEmpty())QuietAction("清空",align=Alignment.Center,modifier=Modifier.padding(horizontal=12.dp)){query=""}
         }
         if(danger)return@Column
-        Box(Modifier.fillMaxWidth()){
+        Box(Modifier.fillMaxWidth().padding(top=6.dp)){
             Row(Modifier.fillMaxWidth().horizontalScroll(filterScroll)
-                .padding(start=Paper.gutter,end=32.dp,top=4.dp,bottom=4.dp),
+                .padding(start=Paper.gutter,end=32.dp,top=2.dp,bottom=4.dp),
                 horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
                 Chip("★",region=="收藏",accent=Paper.brass,textColor=if(region=="收藏")Paper.onAction else Paper.brass,
                     modifier=Modifier.semantics{contentDescription="收藏"}){
@@ -177,32 +198,36 @@ internal fun Exercise.plate()=exercisePlateRes(fig)
                     Chip(label,region==label){region=label;focus.clearFocus()}
                 }
             }
-            Box(Modifier.align(Alignment.CenterEnd).width(28.dp).height(48.dp)
+            Box(Modifier.align(Alignment.CenterEnd).width(36.dp).height(48.dp)
                 .background(Brush.horizontalGradient(listOf(Color.Transparent,Paper.canvas))))
         }
-        Rule(true)
-        LazyColumn(state=scroll,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=Paper.gutter,end=Paper.gutter,bottom=28.dp)) {
+        Box(Modifier.fillMaxSize()){
+        LazyColumn(
+            state=scroll,
+            modifier=Modifier.fillMaxSize(),
+            contentPadding=PaddingValues(start=Paper.gutter,end=Paper.gutter,top=6.dp,bottom=44.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)
+        ) {
             if(plain) item(key="recent") {
                 if(recent.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=4.dp),
-                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text("最近",style=Paper.caption,color=Paper.muted,modifier=Modifier.padding(end=4.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=2.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("最近",style=Paper.eyebrow,color=Paper.tertiary,modifier=Modifier.padding(end=2.dp))
                         recent.forEach { fig->
                             catalog.exercises.find { it.fig==fig }?.let { e->Chip(e.zh){visit(e)} }
                         }
                     }
-                    Rule()
                 }
             }
             if(query.trim() in listOf("二头","二头肌"))item {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=4.dp),
-                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=2.dp),
+                    horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Chip("手臂 · 肱二头肌",true){ query="肱二头肌";region="全部" }
                     Chip("腿后 · 股二头肌"){ query="股二头肌";region="全部" }
                 }
             }
             if(results.isEmpty()) item {
-                Column(Modifier.padding(top=28.dp)){
+                StudioCard(modifier=Modifier.fillMaxWidth().padding(top=16.dp)){
                     Text(when {
                         region=="收藏" && favorites.isEmpty()->"暂无收藏动作"
                         region!="全部" && all.isNotEmpty()->"当前筛选下无匹配动作"
@@ -218,14 +243,23 @@ internal fun Exercise.plate()=exercisePlateRes(fig)
             }
             if(risks.isNotEmpty()){
                 item(key="caution"){
-                    Row(Modifier.fillMaxWidth().clickable {expanded=!expanded}.heightIn(min=52.dp),
-                        verticalAlignment=Alignment.CenterVertically){
-                        Text((if(ordinary.isEmpty())"仅可能代偿" else "可能代偿")+" · ${risks.size} 个动作",
-                            style=Paper.label,color=Paper.warning)
-                        Spacer(Modifier.weight(1f))
-                        Text(if(expanded)"收起" else "展开对照",style=Paper.actionLabel.copy(fontSize=13.sp),color=Paper.ink)
+                    StudioCard(
+                        modifier=Modifier.fillMaxWidth(),
+                        containerColor=Paper.warnFill,
+                        contentPadding=PaddingValues(horizontal=16.dp,vertical=4.dp),
+                        elevation=0.dp,
+                        onClick={expanded=!expanded}
+                    ){
+                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp), verticalAlignment=Alignment.CenterVertically){
+                            Text(
+                                (if(ordinary.isEmpty())"仅可能代偿" else "可能代偿")+" · ${risks.size} 个动作",
+                                style=Paper.label,
+                                color=Paper.warning
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(if(expanded)"收起" else "展开对照",style=Paper.actionLabel.copy(fontSize=13.sp),color=Paper.ink)
+                        }
                     }
-                    Rule()
                 }
                 if(expanded)items(risks,key={it.exercise.fig}) { hit->
                     ResultRow(hit,catalog.nodes.getValue("Male"),hit.exercise.fig in favorites){
@@ -233,6 +267,9 @@ internal fun Exercise.plate()=exercisePlateRes(fig)
                     }
                 }
             }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp)
+            .background(Brush.verticalGradient(listOf(Color.Transparent,Paper.canvas))))
         }
     }
 }
@@ -242,36 +279,53 @@ internal fun Exercise.plate()=exercisePlateRes(fig)
     val prime=nodes.summary(e.roles.getValue("Male").prime)
     val sub=hit.cue?.let { e.guides[it].label+" · "+e.joint }
         ?: if(hit.kind in listOf(Match.ASSIST,Match.STABLE,Match.RISK)) hit.kind.label+" · "+prime else prime
-    Row(Modifier.fillMaxWidth().clickable(onClick=onOpen).padding(vertical=10.dp),
-        verticalAlignment=Alignment.CenterVertically) {
-        val darkDim=remember{
-            ColorFilter.colorMatrix(ColorMatrix().apply{
-                setToScale(0.76f,0.73f,0.70f,1f)
-            })
-        }
-        Box(Modifier.size(74.dp).clip(Paper.corner),
-            contentAlignment=Alignment.Center){
-            Image(painterResource(e.plate()),null,Modifier.fillMaxSize(),
-                contentScale=androidx.compose.ui.layout.ContentScale.Fit,
-                colorFilter=if(Paper.dark)darkDim else null)
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(e.zh,style=Paper.title.copy(fontSize=18.sp),maxLines=1,overflow=TextOverflow.Ellipsis)
-            Row(Modifier.padding(top=4.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(sub,style=Paper.caption.copy(fontSize=13.sp),
-                    color=if(hit.kind==Match.RISK)Paper.warning else Paper.muted,
-                    maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
-                Text(" · ${e.equipment}",style=Paper.caption.copy(fontSize=12.5.sp),color=Paper.tertiary,maxLines=1)
+    val darkDim=remember{
+        ColorFilter.colorMatrix(ColorMatrix().apply{
+            setToScale(0.76f,0.73f,0.70f,1f)
+        })
+    }
+    StudioCard(
+        modifier=Modifier.fillMaxWidth(),
+        shape=RoundedCornerShape(18.dp),
+        contentPadding=PaddingValues(12.dp),
+        onClick=onOpen
+    ){
+        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+            Box(
+                Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Paper.canvas),
+                contentAlignment=Alignment.Center
+            ){
+                Image(
+                    painterResource(e.plate()),
+                    null,
+                    Modifier.fillMaxSize().padding(3.dp),
+                    contentScale=androidx.compose.ui.layout.ContentScale.Fit,
+                    colorFilter=if(Paper.dark) darkDim else null
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(e.zh,style=Paper.title.copy(fontSize=17.sp),maxLines=1,overflow=TextOverflow.Ellipsis)
+                Row(Modifier.padding(top=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(
+                        sub,
+                        style=Paper.caption.copy(fontSize=12.5.sp),
+                        color=if(hit.kind==Match.RISK) Paper.warning else Paper.muted,
+                        maxLines=1,
+                        overflow=TextOverflow.Ellipsis,
+                        modifier=Modifier.weight(1f,false)
+                    )
+                    Text(" · ${e.equipment}",style=Paper.caption.copy(fontSize=12.sp),color=Paper.tertiary,maxLines=1)
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            if(favorite) {
+                Text("★",color=Paper.brass,style=Paper.subtitle,modifier=Modifier.semantics{contentDescription="已收藏"})
+            } else {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(Paper.inset), contentAlignment=Alignment.Center){
+                    Text("›",style=Paper.title.copy(fontSize=18.sp),color=Paper.muted)
+                }
             }
         }
-        Spacer(Modifier.width(10.dp))
-        if(favorite)Text("★",color=Paper.brass,style=Paper.label,modifier=Modifier.semantics{contentDescription="已收藏"})
-        else Canvas(Modifier.size(10.dp)) {
-            val mid=Offset(size.width*.7f,center.y)
-            drawLine(Paper.tick,Offset(size.width*.2f,0f),mid,1.dp.toPx())
-            drawLine(Paper.tick,mid,Offset(size.width*.2f,size.height),1.dp.toPx())
-        }
     }
-    Rule()
 }

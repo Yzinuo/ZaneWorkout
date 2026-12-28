@@ -3,6 +3,7 @@ package com.zane.workout.featureatlas
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -17,24 +18,26 @@ import com.zane.workout.coredesignsystem.*
 @Composable internal fun NoteEditor(initial:String,hasSaved:Boolean,close:()->Unit,save:(String)->Unit){
     var value by rememberSaveable {mutableStateOf(initial)}
     Dialog(onDismissRequest=close){
-        Column(Modifier.fillMaxWidth().background(Paper.elevated,Paper.card)
-            .border(1.dp,Paper.strong,Paper.card).verticalScroll(rememberScrollState()).padding(20.dp)){
-            if(redFlag(value))SafetyNotice()
-            Text("个人口令",style=Paper.title)
-            Spacer(Modifier.height(12.dp))
-            BasicTextField(value,{value=it.take(64)},modifier=Modifier.fillMaxWidth().background(Paper.inset,Paper.corner)
-                .border(1.dp,Paper.rule,Paper.corner).heightIn(min=88.dp).padding(12.dp)
-                .semantics{contentDescription="编辑个人口令"},
-                textStyle=MaterialTheme.typography.bodyLarge.copy(color=Paper.ink),
-                cursorBrush=SolidColor(Paper.action))
-            Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                QuietAction("取消",onClick=close)
-                Spacer(Modifier.width(14.dp))
-                QuietAction("清空"){value=""}
-                Spacer(Modifier.weight(1f))
-                if(!redFlag(value) && value.isNotBlank())PrimaryAction("保存"){save(value)}
-                else if(hasSaved && value.isBlank())OutlineAction("删除"){save("")}
+        StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(22.dp)){
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
+                if(redFlag(value))SafetyNotice()
+                Text("个人口令",style=Paper.title)
+                Spacer(Modifier.height(12.dp))
+                BasicTextField(value,{value=it.take(64)},modifier=Modifier.fillMaxWidth()
+                    .background(Paper.inset,Paper.corner)
+                    .heightIn(min=88.dp).padding(12.dp)
+                    .semantics{contentDescription="编辑个人口令"},
+                    textStyle=MaterialTheme.typography.bodyLarge.copy(color=Paper.ink),
+                    cursorBrush=SolidColor(Paper.action))
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    QuietAction("取消",onClick=close)
+                    Spacer(Modifier.width(14.dp))
+                    QuietAction("清空"){value=""}
+                    Spacer(Modifier.weight(1f))
+                    if(!redFlag(value) && value.isNotBlank())PrimaryAction("保存"){save(value)}
+                    else if(hasSaved && value.isBlank())OutlineAction("删除"){save("")}
+                }
             }
         }
     }
@@ -93,12 +96,12 @@ import com.zane.workout.coredesignsystem.*
     }
 }
 @Composable private fun AnatomyNote(n:Node){
-    Column(Modifier.fillMaxWidth().background(Paper.inset,Paper.corner).border(1.dp,Paper.rule,Paper.corner).padding(12.dp)){
+    Column(Modifier.fillMaxWidth().background(Paper.inset,RoundedCornerShape(14.dp)).padding(14.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(n.zh,style=Paper.subtitle,modifier=Modifier.weight(1f))
             Text("#"+n.id,style=Paper.number,color=Paper.tertiary)
         }
-        Text(n.en,fontFamily=Paper.latin,fontSize=17.sp,color=Paper.muted)
+        Text(n.en,style=Paper.caption,color=Paper.muted,modifier=Modifier.padding(top=2.dp))
         if(n.origin.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Rule()

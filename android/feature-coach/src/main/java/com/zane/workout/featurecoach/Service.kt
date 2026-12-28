@@ -9,6 +9,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
 
+class HttpStatusException(val code:Int, val serverMessage:String=""):Exception("HTTP $code")
+
+data class ManualBenchmark(val fig:String, val weightKg:Double, val reps:Int)
+data class PlanGenResult(val plan:AiPlan?=null, val safetyAlert:String?=null, val mode:String="model")
+
 data class Config(val base:String,val model:String,val token:String,val key:String) {
     companion object {
         const val DEFAULT_CLOUD_URL = BuildConfig.DEFAULT_BACKEND_URL
@@ -69,7 +74,13 @@ data class Config(val base:String,val model:String,val token:String,val key:Stri
                 c.outputStream.use{it.write(body.toString().toByteArray())}
             }
             if(c.responseCode in listOf(401,403))throw SecurityException()
-            check(c.responseCode==200)
+            if(c.responseCode!=200){
+                val errBody=runCatching{
+                    c.errorStream?.bufferedReader()?.use{it.readText()}
+                }.getOrNull().orEmpty()
+                val msg=runCatching{JSONObject(errBody).optString("error")}.getOrDefault("")
+                throw HttpStatusException(c.responseCode,msg)
+            }
             val json=c.inputStream.bufferedReader().use{reader->
                 val buf=CharArray(524288)
                 var n=0
@@ -131,6 +142,94 @@ suspend fun Config.syncWorkouts(training:Training):SyncResult {
     val (r,_)=call("/v1/workout/sync",payload,readTimeoutMs=15000)
     training.importDiaryJson(r.toString())
     return SyncResult(r.optInt("uploaded",0),r.optInt("total",0),r.optString("serverTime"))
+}
+
+suspend fun Config.generateAiPlan(
+    t:Training,
+    goal:String,
+    category:String,
+    weeks:Int,
+    daysPerWeek:Int,
+    enableWebSearch:Boolean,
+    benchmarks:List<ManualBenchmark>
+):PlanGenResult {
+    val diary=t.diary.value
+    val benchArr=JSONArray()
+    benchmarks.forEach{b->
+        if(b.weightKg>0.0 && b.reps>0){
+            benchArr.put(JSONObject().put("fig",b.fig).put("weight_kg",b.weightKg).put("reps",b.reps))
+        }
+    }
+    val body=JSONObject()
+        .put("goal",goal.trim())
+        .put("category",category)
+        .put("weeks",weeks)
+        .put("days_per_week",daysPerWeek)
+        .put("enable_web_search",enableWebSearch)
+        .put("history_stats",diary.historyStatsJson(t.exercises))
+        .put("manual_benchmarks",benchArr)
+        .put("rolling_7d_load",diary.rolling7dSummary(t.exercises))
+        .put("local_digest",diary.localDigest28d(t.exercises))
+    val (r,headerMode)=call("/v1/plans/generate",body,readTimeoutMs=45000)
+    val alert=if(r.has("safety_alert") && !r.isNull("safety_alert")) r.optString("safety_alert").takeIf{it.isNotBlank()} else null
+    val mode=r.optString("mode").ifBlank{headerMode ?: "model"}
+    if(alert!=null) return PlanGenResult(plan=null,safetyAlert=alert,mode="safety")
+    val days=r.optJSONArray("days")?.let{arr->
+        List(arr.length()){di->
+            val d=arr.getJSONObject(di)
+            val items=d.optJSONArray("items")?.let{ia->
+                List(ia.length()){ii->
+                    val it=ia.getJSONObject(ii)
+                    AiPlanItem(
+                        fig=it.getString("fig"),
+                        name=it.optString("name"),
+                        equipment=it.optString("equipment"),
+                        sets=it.optInt("sets",3),
+                        reps=it.optString("reps","8-12"),
+                        intensityPct=it.optDouble("intensity_pct",0.0),
+                        rpe=it.optString("rpe","RPE 8"),
+                        basis1RmKg=it.optDouble("basis_1rm_kg",0.0),
+                        recommendedKg=it.optString("recommended_kg"),
+                        weightNote=it.optString("weight_note"),
+                        cue=it.optString("cue")
+                    )
+                }
+            }.orEmpty()
+            AiPlanDay(
+                week=d.optInt("week",1),
+                dayIndex=d.optInt("day_index",di),
+                phase=d.optString("phase"),
+                title=d.optString("title"),
+                focus=d.optString("focus"),
+                items=items
+            )
+        }
+    }.orEmpty()
+    val cits=r.optJSONArray("citations")?.let{arr->
+        List(arr.length()){i->
+            val c=arr.getJSONObject(i)
+            AiPlanCitation(c.optString("source"),c.optString("section"),c.optString("locator"),c.optString("excerpt"))
+        }
+    }.orEmpty()
+    val webs=r.optJSONArray("web_sources")?.let{arr->
+        List(arr.length()){i->
+            val w=arr.getJSONObject(i)
+            AiPlanWebSource(w.optString("title"),w.optString("url"),w.optString("domain"),w.optString("snippet"))
+        }
+    }.orEmpty()
+    val plan=AiPlan(
+        id=java.util.UUID.randomUUID().toString(),
+        name=r.optString("name").ifBlank{goal.trim().take(20)},
+        goalTag=r.optString("goal_tag").ifBlank{category.ifBlank{"定制周期"}},
+        weeks=r.optInt("weeks",1).coerceAtLeast(1),
+        summary=r.optString("summary"),
+        principle=r.optString("principle"),
+        createdAt=diary.date,
+        days=days,
+        citations=cits,
+        webSources=webs
+    )
+    return PlanGenResult(plan=plan,safetyAlert=null,mode=mode)
 }
 
 enum class PartRole(val api:String,val label:String) {

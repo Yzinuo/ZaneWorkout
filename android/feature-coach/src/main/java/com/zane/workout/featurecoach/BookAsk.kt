@@ -2,6 +2,7 @@ package com.zane.workout.featurecoach
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -69,35 +71,39 @@ import kotlinx.coroutines.launch
 
     Column(Modifier.fillMaxSize().background(Paper.canvas).imePadding()){
         TopBar("全书问答",exerciseName,back)
-        Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal=Paper.gutter,vertical=14.dp),
-            verticalArrangement=Arrangement.spacedBy(14.dp)){
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Column(
+            Modifier.weight(1f).verticalScroll(scroll).padding(horizontal=Paper.gutter,vertical=10.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)
+        ){
+            StudioCard(modifier=Modifier.fillMaxWidth()){
                 BasicTextField(
                     value=query,
                     onValueChange={query=it.take(600);errorMsg=""},
                     cursorBrush=SolidColor(Paper.action),
-                    modifier=Modifier.fillMaxWidth().heightIn(min=84.dp)
-                        .background(Paper.inset,Paper.corner)
-                        .border(1.dp,Paper.rule,Paper.corner)
-                        .padding(12.dp),
+                    modifier=Modifier.fillMaxWidth().heightIn(min=88.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Paper.inset)
+                        .padding(14.dp),
                     textStyle=Paper.label.copy(color=Paper.ink,fontSize=15.sp,lineHeight=22.sp),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
                     keyboardActions=KeyboardActions(onDone={submit()}),
                     decorationBox={inner->
                         Box(contentAlignment=Alignment.TopStart){
-                            if(query.isEmpty())Text("输入训练、解剖或营养问题…",style=Paper.label,color=Paper.muted)
+                            if(query.isEmpty()) Text("输入训练、解剖或营养问题…",style=Paper.label,color=Paper.muted)
                             inner()
                         }
                     }
                 )
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                    horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Chip(
-                        text=if(includeHistory)"✓ 结合近 28 天训练" else "结合近 28 天训练",
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(8.dp)
+                ){
+                    OutlineAction(
+                        text=if(includeHistory)"✓ 结合近 28 天" else "结合近 28 天",
                         selected=includeHistory,
-                        accent=Paper.action,
-                        outline=Paper.strong,
-                        textColor=Paper.ink
+                        activeColor=Paper.positive
                     ){ includeHistory=!includeHistory }
                     Spacer(Modifier.weight(1f))
                     PrimaryAction(if(busy)"检索中…" else "查询",enabled=!busy && query.isNotBlank()){
@@ -105,48 +111,54 @@ import kotlinx.coroutines.launch
                     }
                 }
                 if(errorMsg.isNotEmpty()){
-                    Text(errorMsg,style=Paper.caption,color=Paper.warning)
+                    Text(errorMsg,style=Paper.caption,color=Paper.warning,modifier=Modifier.padding(top=8.dp))
                 }
             }
 
             if(answer==null){
-                Rule()
-                Text("快捷提问",style=Paper.caption,color=Paper.muted)
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                SectionEyebrow("快捷提问")
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     starters.forEach{s->
-                        OutlineAction(s){ submit(s) }
+                        Chip(s,textColor=Paper.ink){ submit(s) }
                     }
                 }
             } else {
                 val res=answer!!
-                Rule(true)
                 if(res.safetyAlert!=null){
-                    Column(Modifier.fillMaxWidth().clip(Paper.corner).background(Paper.warning).padding(16.dp),
-                        verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        Text("安全停练提示",style=Paper.title,color=Color(0xFFFBF8F3))
-                        Text(res.safetyAlert,style=Paper.label.copy(lineHeight=22.sp),color=Color(0xFFFBF8F3))
+                    StudioCard(modifier=Modifier.fillMaxWidth(),containerColor=Paper.warning,elevation=0.dp){
+                        Text("安全停练提示",style=Paper.title,color=Color.White)
+                        Spacer(Modifier.height(6.dp))
+                        Text(res.safetyAlert,style=Paper.label.copy(lineHeight=22.sp),color=Color.White)
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){
-                        val badge=when(res.mode){
-                            "model"->"DeepSeek · 全书 RAG"
-                            "fallback"->"回退 · 本地检索"
-                            else->"本地教材检索"
+                    StudioCard(modifier=Modifier.fillMaxWidth()){
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                            Text("回答",style=Paper.eyebrow,color=Paper.positive)
+                            val badge=when(res.mode){
+                                "model"->"DeepSeek · 全书 RAG"
+                                "fallback"->"回退 · 本地检索"
+                                else->"本地教材检索"
+                            }
+                            Text(badge,style=Paper.micro,color=Paper.tertiary)
                         }
-                        Text(badge,style=Paper.micro,color=Paper.muted)
-                    }
-                    if(res.workoutDigest.isNotBlank()){
-                        Text(res.workoutDigest,style=Paper.caption,color=Paper.muted,
-                            modifier=Modifier.fillMaxWidth().background(Paper.inset,Paper.corner).padding(10.dp))
-                    }
-                    Text(res.answer,style=Paper.label.copy(fontSize=15.sp,lineHeight=24.sp),color=Paper.ink)
+                        if(res.workoutDigest.isNotBlank()){
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                res.workoutDigest,
+                                style=Paper.caption,
+                                color=Paper.muted,
+                                modifier=Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Paper.inset).padding(10.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(res.answer,style=Paper.label.copy(fontSize=15.sp,lineHeight=24.sp),color=Paper.ink)
 
-                    if(res.keyPoints.isNotEmpty()){
-                        Column(Modifier.fillMaxWidth()){
+                        if(res.keyPoints.isNotEmpty()){
+                            Spacer(Modifier.height(12.dp))
                             res.keyPoints.forEachIndexed{i,pt->
-                                Rule()
+                                if(i>0) Rule()
                                 Row(Modifier.padding(vertical=10.dp)){
-                                    Text("0"+(i+1),style=Paper.micro,color=Paper.brass,
+                                    Text("0"+(i+1),style=Paper.micro.copy(fontWeight=FontWeight.SemiBold),color=Paper.positive,
                                         modifier=Modifier.width(28.dp).alignByBaseline())
                                     Text(pt,style=Paper.label.copy(fontSize=14.sp,lineHeight=21.sp),
                                         modifier=Modifier.weight(1f).alignByBaseline())
@@ -156,21 +168,25 @@ import kotlinx.coroutines.launch
                     }
 
                     if(res.citations.isNotEmpty()){
-                        Rule(true)
-                        Text("出处 · ${res.citations.size} 段",style=Paper.caption,color=Paper.muted)
-                        Column(Modifier.fillMaxWidth()){
+                        SectionEyebrow("出处 · ${res.citations.size} 段")
+                        StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(horizontal=18.dp,vertical=8.dp)){
                             res.citations.forEachIndexed{idx,cit->
-                                if(idx>0)Rule()
+                                if(idx>0) Rule()
                                 val open=idx in expandedIdx
                                 Column(Modifier.fillMaxWidth().clickable{
-                                    expandedIdx=if(open)expandedIdx-idx else expandedIdx+idx
+                                    expandedIdx=if(open) expandedIdx-idx else expandedIdx+idx
                                 }.padding(vertical=10.dp)){
                                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                        Text(cit.source.substringBefore("（").removeSuffix(".pdf").removeSuffix(".epub"),
-                                            style=Paper.label,color=Paper.ink,modifier=Modifier.weight(1f),
-                                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        Text(
+                                            cit.source.substringBefore("（").removeSuffix(".pdf").removeSuffix(".epub"),
+                                            style=Paper.subtitle.copy(fontSize=14.5.sp),
+                                            color=Paper.ink,
+                                            modifier=Modifier.weight(1f),
+                                            maxLines=1,
+                                            overflow=TextOverflow.Ellipsis
+                                        )
                                         Spacer(Modifier.width(8.dp))
-                                        Text(if(open)"收起 ▴" else "${cit.locator} ▾",style=Paper.micro,color=Paper.brass)
+                                        Text(if(open)"收起 ▴" else "${cit.locator} ▾",style=Paper.micro,color=Paper.positive)
                                     }
                                     if(cit.section.isNotBlank()){
                                         Text(cit.section,style=Paper.caption,color=Paper.muted,
@@ -186,11 +202,10 @@ import kotlinx.coroutines.launch
                     }
 
                     if(res.followups.isNotEmpty()){
-                        Rule()
-                        Text("继续追问",style=Paper.caption,color=Paper.muted)
-                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        SectionEyebrow("继续追问")
+                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                             res.followups.forEach{f->
-                                OutlineAction(f){ submit(f) }
+                                Chip(f,textColor=Paper.ink){ submit(f) }
                             }
                         }
                     }

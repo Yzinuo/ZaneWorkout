@@ -2,6 +2,7 @@ package com.zane.workout.coredesignsystem
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -9,6 +10,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
@@ -34,6 +36,7 @@ private data class VesaliusPalette(
     val onAction:Color,
     val brass:Color,
     val positive:Color,
+    val chartLine:Color,
     val warning:Color,
     val warnFill:Color,
     val tint:Color,
@@ -41,69 +44,74 @@ private data class VesaliusPalette(
     val bone:Color,
     val stageCenter:Color,
     val stageEdge:Color,
-    val gridLine:Color
+    val gridLine:Color,
+    val shadow:Color
 )
 
 private val VesaliusLight = VesaliusPalette(
     dark = false,
-    canvas = Color(0xFFEFEAE0),
-    elevated = Color(0xFFFBF8F3),
-    inset = Color(0xFFE4DDD0),
-    ink = Color(0xFF1B1916),
-    muted = Color(0xFF585146),
-    tertiary = Color(0xFF5D554A),
-    tick = Color(0xFF837A6C),
-    rule = Color(0xFFD6CEC0),
-    strong = Color(0xFFB5AB99),
-    prime = Color(0xFFB03A2D),
-    primeInk = Color(0xFF922B22),
-    assist = Color(0xFFC07A28),
-    assistInk = Color(0xFF845011),
-    steady = Color(0xFF3A6E72),
-    steadyInk = Color(0xFF235A5E),
-    action = Color(0xFF1B1916),
-    onAction = Color(0xFFFBF8F3),
-    brass = Color(0xFF805D24),
-    positive = Color(0xFF2B6251),
-    warning = Color(0xFFB03A2D),
-    warnFill = Color(0xFFF4E6E3),
-    tint = Color(0xFFE7ECE7),
-    body = Color(0xFFD4CAB6),
-    bone = Color(0xFF665B4C),
-    stageCenter = Color(0xFFEAE4D8),
-    stageEdge = Color(0xFFD2C9B7),
-    gridLine = Color(0xFF585146).copy(alpha = 0.075f)
+    canvas = Color(0xFFFAF7EE),
+    elevated = Color(0xFFFFFFFF),
+    inset = Color(0xFFF2EFE4),
+    ink = Color(0xFF181816),
+    muted = Color(0xFF6E6A61),
+    tertiary = Color(0xFF8C877C),
+    tick = Color(0xFFACA79C),
+    rule = Color(0xFFEBE7DC),
+    strong = Color(0xFFDDD8CB),
+    prime = Color(0xFFD1433A),
+    primeInk = Color(0xFFB5322A),
+    assist = Color(0xFFCC822A),
+    assistInk = Color(0xFF9A5F16),
+    steady = Color(0xFF1F7A70),
+    steadyInk = Color(0xFF165F57),
+    action = Color(0xFF181816),
+    onAction = Color(0xFFFFFFFF),
+    brass = Color(0xFFB87922),
+    positive = Color(0xFF0B755A),
+    chartLine = Color(0xFF10C89B),
+    warning = Color(0xFFD1433A),
+    warnFill = Color(0xFFFBECEB),
+    tint = Color(0xFFE6F6F0),
+    body = Color(0xFFD7D1C3),
+    bone = Color(0xFF6B6559),
+    stageCenter = Color(0xFFF8F5EC),
+    stageEdge = Color(0xFFEAE5D7),
+    gridLine = Color(0xFF6E6A61).copy(alpha = 0.055f),
+    shadow = Color(0xFF181816).copy(alpha = 0.07f)
 )
 
 private val VesaliusDark = VesaliusPalette(
     dark = true,
-    canvas = Color(0xFF141311),
-    elevated = Color(0xFF211E1A),
-    inset = Color(0xFF2B2722),
-    ink = Color(0xFFF0EAE0),
-    muted = Color(0xFFBBB2A2),
-    tertiary = Color(0xFFAEA494),
-    tick = Color(0xFF968D7E),
-    rule = Color(0xFF3A352E),
-    strong = Color(0xFF544D43),
-    prime = Color(0xFFD95F50),
-    primeInk = Color(0xFFE47A6C),
-    assist = Color(0xFFE0A458),
-    assistInk = Color(0xFFE5B472),
-    steady = Color(0xFF3D787C),
-    steadyInk = Color(0xFF5A9E9D),
-    action = Color(0xFFEAE3D6),
-    onAction = Color(0xFF141311),
-    brass = Color(0xFFC49B56),
-    positive = Color(0xFF76BEA4),
-    warning = Color(0xFFD95F50),
-    warnFill = Color(0xFF2F1D1B),
-    tint = Color(0xFF1E2B26),
-    body = Color(0xFF6D6559),
-    bone = Color(0xFFC8BFA8),
-    stageCenter = Color(0xFF26231E),
-    stageEdge = Color(0xFF11100E),
-    gridLine = Color(0xFFF0EAE0).copy(alpha = 0.045f)
+    canvas = Color(0xFF131312),
+    elevated = Color(0xFF1E1E1C),
+    inset = Color(0xFF282724),
+    ink = Color(0xFFF5F2EA),
+    muted = Color(0xFFA5A095),
+    tertiary = Color(0xFF8A857B),
+    tick = Color(0xFF6E6A61),
+    rule = Color(0xFF2C2B27),
+    strong = Color(0xFF3F3D38),
+    prime = Color(0xFFE0635A),
+    primeInk = Color(0xFFEC847C),
+    assist = Color(0xFFE0A254),
+    assistInk = Color(0xFFE8B674),
+    steady = Color(0xFF3DA69B),
+    steadyInk = Color(0xFF62C2B8),
+    action = Color(0xFFF5F2EA),
+    onAction = Color(0xFF131312),
+    brass = Color(0xFFD9A354),
+    positive = Color(0xFF28C79B),
+    chartLine = Color(0xFF20DFAD),
+    warning = Color(0xFFE0635A),
+    warnFill = Color(0xFF2D1C1B),
+    tint = Color(0xFF182A24),
+    body = Color(0xFF6D675D),
+    bone = Color(0xFFC8C0AE),
+    stageCenter = Color(0xFF21201D),
+    stageEdge = Color(0xFF121210),
+    gridLine = Color(0xFFF5F2EA).copy(alpha = 0.045f),
+    shadow = Color.Transparent
 )
 
 object Paper {
@@ -130,6 +138,7 @@ object Paper {
     val onAction get() = current.onAction
     val brass get() = current.brass
     val positive get() = current.positive
+    val chartLine get() = current.chartLine
     val warning get() = current.warning
     val warnFill get() = current.warnFill
     val tint get() = current.tint
@@ -138,9 +147,12 @@ object Paper {
     val stageCenter get() = current.stageCenter
     val stageEdge get() = current.stageEdge
     val gridLine get() = current.gridLine
+    val shadow get() = current.shadow
 
-    val corner = RoundedCornerShape(4.dp)
-    val card = RoundedCornerShape(5.dp)
+    val corner = RoundedCornerShape(12.dp)
+    val card = RoundedCornerShape(20.dp)
+    val pill = CircleShape
+    val sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val gutter = 20.dp
 
     val serif = FontFamily(
@@ -149,7 +161,8 @@ object Paper {
     )
     val sans = FontFamily(
         Font(R.font.notosanssc, FontWeight.Normal),
-        Font(R.font.notosanssc_semibold, FontWeight.SemiBold)
+        Font(R.font.notosanssc_semibold, FontWeight.SemiBold),
+        Font(R.font.notosanssc_bold, FontWeight.Bold)
     )
     val latin = FontFamily(Font(R.font.cormorantgaramond, FontWeight.Medium))
     val mono = FontFamily(
@@ -158,20 +171,26 @@ object Paper {
     )
 
     val heroStat = TextStyle(fontFamily=mono,fontWeight=FontWeight.SemiBold,fontFeatureSettings="tnum",
-        fontSize=34.sp,lineHeight=38.sp,letterSpacing=(-0.03).em)
-    val number = TextStyle(fontFamily=mono,fontWeight=FontWeight.Normal,fontFeatureSettings="tnum",fontSize=12.sp)
+        fontSize=36.sp,lineHeight=40.sp,letterSpacing=(-0.03).em)
+    val number = TextStyle(fontFamily=mono,fontWeight=FontWeight.Normal,fontFeatureSettings="tnum",fontSize=13.sp)
     val micro = TextStyle(fontFamily=mono,fontWeight=FontWeight.Normal,fontFeatureSettings="tnum",
-        fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.08.em)
-    val display = TextStyle(fontFamily=serif,fontWeight=FontWeight.Bold,
-        fontSize=27.sp,lineHeight=33.sp,letterSpacing=(-0.02).em)
-    val title = TextStyle(fontFamily=serif,fontWeight=FontWeight.SemiBold,
-        fontSize=20.sp,lineHeight=26.sp,letterSpacing=(-0.01).em)
-    val subtitle = TextStyle(fontFamily=serif,fontWeight=FontWeight.Medium,fontSize=17.sp,lineHeight=23.sp)
-    val label = TextStyle(fontFamily=sans,fontWeight=FontWeight.Normal,fontSize=14.sp,lineHeight=20.sp)
+        fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.06.em)
+    val eyebrow = TextStyle(fontFamily=sans,fontWeight=FontWeight.SemiBold,
+        fontSize=11.5.sp,lineHeight=15.sp,letterSpacing=0.08.em)
+    val display = TextStyle(fontFamily=sans,fontWeight=FontWeight.Bold,
+        fontSize=26.sp,lineHeight=32.sp,letterSpacing=(-0.02).em)
+    val title = TextStyle(fontFamily=sans,fontWeight=FontWeight.SemiBold,
+        fontSize=19.sp,lineHeight=25.sp,letterSpacing=(-0.01).em)
+    val subtitle = TextStyle(fontFamily=sans,fontWeight=FontWeight.SemiBold,
+        fontSize=15.5.sp,lineHeight=21.sp)
+    val label = TextStyle(fontFamily=sans,fontWeight=FontWeight.Normal,
+        fontSize=14.5.sp,lineHeight=21.sp)
     val actionLabel = TextStyle(fontFamily=sans,fontWeight=FontWeight.SemiBold,
-        fontSize=13.sp,lineHeight=18.sp,letterSpacing=0.02.em)
-    val caption = TextStyle(fontFamily=sans,fontWeight=FontWeight.Normal,fontSize=12.sp,lineHeight=16.sp)
+        fontSize=14.sp,lineHeight=18.sp,letterSpacing=0.01.em)
+    val caption = TextStyle(fontFamily=sans,fontWeight=FontWeight.Normal,
+        fontSize=12.5.sp,lineHeight=17.sp)
 }
+
 val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
 
 @Composable fun VesaliusTheme(content:@Composable ()->Unit) {
@@ -184,104 +203,314 @@ val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
         onBackground=Paper.ink,surface=Paper.elevated,onSurface=Paper.ink,outline=Paper.strong,
         onSurfaceVariant=Paper.muted,surfaceVariant=Paper.inset,secondaryContainer=Paper.tint,error=Paper.warning
     )
-    MaterialTheme(colorScheme=scheme,typography=Typography(bodyLarge=Paper.label.copy(fontSize=15.sp,lineHeight=23.sp),
-        bodyMedium=Paper.label,bodySmall=Paper.caption,titleLarge=Paper.title)) {
-        CompositionLocalProvider(LocalContentColor provides Paper.ink,content=content)
+    MaterialTheme(
+        colorScheme=scheme,
+        typography=Typography(
+            bodyLarge=Paper.label.copy(fontSize=15.sp,lineHeight=23.sp),
+            bodyMedium=Paper.label,
+            bodySmall=Paper.caption,
+            titleLarge=Paper.title
+        )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides Paper.ink, content=content)
     }
 }
-@Composable fun Rule(strong:Boolean=false) = HorizontalDivider(thickness=1.dp,color=if(strong) Paper.strong else Paper.rule)
 
-@Composable fun VerticalRule(height:Dp=28.dp, strong:Boolean=false) =
-    Box(Modifier.width(1.dp).height(height).background(if(strong) Paper.strong else Paper.rule))
+@Composable fun StudioCard(
+    modifier:Modifier=Modifier,
+    shape:Shape=Paper.card,
+    containerColor:Color=Paper.elevated,
+    contentPadding:PaddingValues=PaddingValues(18.dp),
+    elevation:Dp=if(Paper.dark) 0.dp else 10.dp,
+    onClick:(()->Unit)?=null,
+    content:@Composable ColumnScope.()->Unit
+) {
+    val base = modifier
+        .shadow(elevation=elevation, shape=shape, ambientColor=Paper.shadow, spotColor=Paper.shadow)
+        .clip(shape)
+        .background(containerColor)
+    val interactive = if(onClick!=null) base.clickable(onClick=onClick) else base
+    Column(interactive.padding(contentPadding), content=content)
+}
 
-@Composable fun PrimaryAction(text:String, modifier:Modifier=Modifier, ink:Boolean=false, enabled:Boolean=true, onClick:()->Unit) {
+@Composable fun CircleIconButton(
+    contentDescription:String,
+    modifier:Modifier=Modifier,
+    size:Dp=40.dp,
+    containerColor:Color=Paper.inset,
+    enabled:Boolean=true,
+    onClick:()->Unit,
+    content:@Composable BoxScope.()->Unit
+) {
+    Box(
+        modifier.sizeIn(minWidth=48.dp, minHeight=48.dp)
+            .clip(Paper.pill)
+            .clickable(enabled=enabled, onClick=onClick)
+            .semantics{ this.contentDescription = contentDescription },
+        contentAlignment=Alignment.Center
+    ) {
+        Box(
+            Modifier.size(size)
+                .shadow(
+                    elevation=if(containerColor==Paper.elevated && !Paper.dark) 6.dp else 0.dp,
+                    shape=Paper.pill,
+                    ambientColor=Paper.shadow,
+                    spotColor=Paper.shadow
+                )
+                .clip(Paper.pill)
+                .background(containerColor),
+            contentAlignment=Alignment.Center,
+            content=content
+        )
+    }
+}
+
+@Composable fun SegmentedPill(
+    options:List<String>,
+    selectedIndex:Int,
+    onSelect:(Int)->Unit,
+    modifier:Modifier=Modifier,
+    compact:Boolean=false
+) {
+    val trackHeight = if(compact) 36.dp else 44.dp
+    Row(
+        modifier.clip(Paper.pill)
+            .background(Paper.inset)
+            .padding(4.dp),
+        verticalAlignment=Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            val itemModifier = if(compact) Modifier else Modifier.weight(1f)
+            Box(
+                itemModifier
+                    .height(trackHeight - 8.dp)
+                    .then(
+                        if(selected) Modifier.shadow(
+                            elevation=if(Paper.dark) 0.dp else 6.dp,
+                            shape=Paper.pill,
+                            ambientColor=Paper.shadow,
+                            spotColor=Paper.shadow
+                        ) else Modifier
+                    )
+                    .clip(Paper.pill)
+                    .background(if(selected) Paper.elevated else Color.Transparent)
+                    .clickable { onSelect(idx) }
+                    .padding(horizontal=if(compact) 14.dp else 10.dp),
+                contentAlignment=Alignment.Center
+            ) {
+                Text(
+                    label,
+                    style=Paper.caption.copy(
+                        fontSize=if(compact) 12.5.sp else 13.5.sp,
+                        fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color=if(selected) Paper.ink else Paper.muted,
+                    maxLines=1
+                )
+            }
+        }
+    }
+}
+
+@Composable fun SectionEyebrow(
+    title:String,
+    trailing:String?=null,
+    modifier:Modifier=Modifier
+) {
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.SpaceBetween
+    ) {
+        Text(title, style=Paper.eyebrow, color=Paper.tertiary, maxLines=1)
+        if(trailing!=null) {
+            Text(trailing, style=Paper.micro, color=Paper.muted, maxLines=1)
+        }
+    }
+}
+
+@Composable fun Rule(strong:Boolean=false) =
+    HorizontalDivider(thickness=0.75.dp, color=if(strong) Paper.strong else Paper.rule)
+
+@Composable fun VerticalRule(height:Dp=24.dp, strong:Boolean=false) =
+    Box(Modifier.width(0.75.dp).height(height).background(if(strong) Paper.strong else Paper.rule))
+
+@Composable fun PrimaryAction(
+    text:String,
+    modifier:Modifier=Modifier,
+    ink:Boolean=false,
+    enabled:Boolean=true,
+    onClick:()->Unit
+) {
     val bg = if(ink) Paper.ink else Paper.action
-    val fg = if(ink) Paper.onAction else Paper.onAction
-    Box(modifier.heightIn(min=48.dp).clip(Paper.corner)
-        .background(if(enabled) bg else Paper.inset)
-        .clickable(enabled=enabled, onClick=onClick)
-        .padding(horizontal=18.dp, vertical=12.dp),
-        contentAlignment=Alignment.Center) {
-        Text(text, style=Paper.actionLabel, color=if(enabled) fg else Paper.muted, maxLines=1)
+    val fg = Paper.onAction
+    Box(
+        modifier.heightIn(min=52.dp)
+            .then(
+                if(enabled && !Paper.dark) Modifier.shadow(
+                    elevation=8.dp,
+                    shape=Paper.pill,
+                    ambientColor=Paper.shadow,
+                    spotColor=Paper.shadow
+                ) else Modifier
+            )
+            .clip(Paper.pill)
+            .background(if(enabled) bg else Paper.inset)
+            .clickable(enabled=enabled, onClick=onClick)
+            .padding(horizontal=22.dp, vertical=14.dp),
+        contentAlignment=Alignment.Center
+    ) {
+        Text(text, style=Paper.actionLabel, color=if(enabled) fg else Paper.tick, maxLines=1)
     }
 }
 
 @Composable fun OutlineAction(
-    text:String, selected:Boolean=false, modifier:Modifier=Modifier,
-    activeColor:Color=Paper.action, minWidth:Dp=0.dp, fillWidth:Boolean=false,
-    visualHeight:Dp?=null, onClick:()->Unit
+    text:String,
+    selected:Boolean=false,
+    modifier:Modifier=Modifier,
+    activeColor:Color=Paper.action,
+    minWidth:Dp=0.dp,
+    fillWidth:Boolean=false,
+    visualHeight:Dp?=null,
+    onClick:()->Unit
 ) {
-    val selectedFg = if(activeColor==Paper.action) Paper.onAction else Color(0xFFFBF8F3)
-    val boxHeight = visualHeight ?: if(fillWidth) 42.dp else 34.dp
+    val selectedFg = if(activeColor==Paper.action) Paper.onAction else Color(0xFFFFFFFF)
+    val boxHeight = visualHeight ?: if(fillWidth) 44.dp else 36.dp
     Box(modifier.heightIn(min=48.dp).clickable(onClick=onClick), contentAlignment=Alignment.Center) {
-        Box((if(fillWidth) Modifier.fillMaxWidth().height(boxHeight) else Modifier.widthIn(min=minWidth).height(boxHeight))
-            .clip(Paper.corner)
-            .background(if(selected) activeColor else Paper.elevated)
-            .border(1.dp, if(selected) activeColor else Paper.strong, Paper.corner)
-            .padding(horizontal=11.dp),
-            contentAlignment=Alignment.Center) {
-            Text(text, style=Paper.actionLabel.copy(fontSize=12.5.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal),
-                color=if(selected) selectedFg else Paper.ink, maxLines=1)
+        Box(
+            (if(fillWidth) Modifier.fillMaxWidth().height(boxHeight) else Modifier.widthIn(min=minWidth).height(boxHeight))
+                .clip(Paper.pill)
+                .background(if(selected) activeColor else Paper.inset)
+                .padding(horizontal=14.dp),
+            contentAlignment=Alignment.Center
+        ) {
+            Text(
+                text,
+                style=Paper.actionLabel.copy(
+                    fontSize=13.sp,
+                    fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color=if(selected) selectedFg else Paper.ink,
+                maxLines=1
+            )
         }
     }
 }
 
 @Composable fun QuietAction(
-    text:String, color:Color=Paper.muted, align:Alignment=Alignment.CenterStart,
-    modifier:Modifier=Modifier, onClick:()->Unit
+    text:String,
+    color:Color=Paper.muted,
+    align:Alignment=Alignment.CenterStart,
+    modifier:Modifier=Modifier,
+    onClick:()->Unit
 ) {
     Box(modifier.heightIn(min=48.dp).clickable(onClick=onClick), contentAlignment=align) {
-        Text(text, style=Paper.label.copy(fontSize=13.sp), color=color, maxLines=1)
+        Text(text, style=Paper.label.copy(fontSize=13.5.sp, fontWeight=FontWeight.SemiBold), color=color, maxLines=1)
     }
 }
 
-@Composable fun AiBadge(text:String="AI 纠偏", outlined:Boolean=false, minWidth:Dp=0.dp, modifier:Modifier=Modifier, onClick:()->Unit) {
+@Composable fun AiBadge(
+    text:String="AI 纠偏",
+    outlined:Boolean=false,
+    minWidth:Dp=0.dp,
+    modifier:Modifier=Modifier,
+    onClick:()->Unit
+) {
     Box(modifier.heightIn(min=48.dp).clickable(onClick=onClick), contentAlignment=Alignment.Center) {
-        Row(Modifier.widthIn(min=minWidth).height(34.dp).clip(Paper.corner)
-            .background(if(outlined) Paper.elevated else Paper.action)
-            .border(1.dp, if(outlined) Paper.strong else Color.Transparent, Paper.corner)
-            .padding(horizontal=10.dp), verticalAlignment=Alignment.CenterVertically,
-            horizontalArrangement=Arrangement.Center) {
-            Box(Modifier.size(5.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Paper.brass))
+        Row(
+            Modifier.widthIn(min=minWidth).height(36.dp)
+                .then(
+                    if(outlined && !Paper.dark) Modifier.shadow(
+                        elevation=4.dp,
+                        shape=Paper.pill,
+                        ambientColor=Paper.shadow,
+                        spotColor=Paper.shadow
+                    ) else Modifier
+                )
+                .clip(Paper.pill)
+                .background(if(outlined) Paper.elevated else Paper.action)
+                .padding(horizontal=13.dp),
+            verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.Center
+        ) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(if(outlined) Paper.positive else Paper.chartLine))
             Spacer(Modifier.width(6.dp))
-            Text(text, style=Paper.actionLabel.copy(fontSize=12.sp),
-                color=if(outlined) Paper.ink else Paper.onAction, maxLines=1)
+            Text(
+                text,
+                style=Paper.actionLabel.copy(fontSize=12.5.sp),
+                color=if(outlined) Paper.ink else Paper.onAction,
+                maxLines=1
+            )
         }
     }
 }
 
 @Composable fun Chip(
-    text:String, selected:Boolean=false, modifier:Modifier=Modifier,
-    accent:Color=Paper.action, outline:Color=Paper.rule, textColor:Color=Paper.muted, onClick:()->Unit
+    text:String,
+    selected:Boolean=false,
+    modifier:Modifier=Modifier,
+    accent:Color=Paper.action,
+    outline:Color=Paper.rule,
+    textColor:Color=Paper.muted,
+    onClick:()->Unit
 ) {
-    val selectedFg = if(accent==Paper.action) Paper.onAction else Color(0xFFFBF8F3)
+    val selectedFg = if(accent==Paper.action) Paper.onAction else Color(0xFFFFFFFF)
     Box(modifier.heightIn(min=48.dp).clickable(onClick=onClick), contentAlignment=Alignment.Center) {
-        Box(Modifier.height(32.dp).clip(Paper.corner)
-            .background(if(selected) accent else Color.Transparent)
-            .border(1.dp, if(selected) accent else outline, Paper.corner)
-            .padding(horizontal=11.dp),
-            contentAlignment=Alignment.Center) {
-            Text(text, style=Paper.caption.copy(fontSize=13.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal),
-                color=if(selected) selectedFg else textColor, maxLines=1)
+        Box(
+            Modifier.height(34.dp)
+                .then(
+                    if(!selected && !Paper.dark) Modifier.shadow(
+                        elevation=4.dp,
+                        shape=Paper.pill,
+                        ambientColor=Paper.shadow,
+                        spotColor=Paper.shadow
+                    ) else Modifier
+                )
+                .clip(Paper.pill)
+                .background(if(selected) accent else Paper.elevated)
+                .padding(horizontal=14.dp),
+            contentAlignment=Alignment.Center
+        ) {
+            Text(
+                text,
+                style=Paper.caption.copy(
+                    fontSize=13.sp,
+                    fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color=if(selected) selectedFg else textColor,
+                maxLines=1
+            )
         }
     }
 }
 
 @Composable fun Stamp(text:String, selected:Boolean=false, modifier:Modifier=Modifier, onClick:()->Unit) {
-    Box(modifier.heightIn(min=48.dp).widthIn(min=44.dp).clip(Paper.corner).clickable(onClick=onClick),
-        contentAlignment=Alignment.Center) {
-        Text(text,Modifier.clip(Paper.corner).background(if(selected) Paper.action else Color.Transparent)
-            .padding(horizontal=10.dp,vertical=6.dp),
-            style=Paper.caption.copy(fontSize=13.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal),
-            color=if(selected) Paper.onAction else Paper.muted,maxLines=1)
+    Box(
+        modifier.heightIn(min=48.dp).widthIn(min=44.dp).clip(Paper.pill).clickable(onClick=onClick),
+        contentAlignment=Alignment.Center
+    ) {
+        Text(
+            text,
+            Modifier.clip(Paper.pill)
+                .background(if(selected) Paper.action else Paper.inset)
+                .padding(horizontal=14.dp, vertical=8.dp),
+            style=Paper.caption.copy(
+                fontSize=13.sp,
+                fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color=if(selected) Paper.onAction else Paper.muted,
+            maxLines=1
+        )
     }
 }
+
 fun Modifier.graphPaper() = background(Paper.canvas).drawBehind {
-    drawRect(Brush.radialGradient(listOf(Paper.stageCenter,Paper.stageEdge),radius=size.maxDimension*.68f))
-    val pitch=26.dp.toPx()
-    val color=Paper.gridLine
-    var x=center.x%pitch
-    while(x<size.width){drawLine(color,Offset(x,0f),Offset(x,size.height),1.dp.toPx());x+=pitch}
-    var y=center.y%pitch
-    while(y<size.height){drawLine(color,Offset(0f,y),Offset(size.width,y),1.dp.toPx());y+=pitch}
+    drawRect(Brush.radialGradient(listOf(Paper.stageCenter, Paper.stageEdge), radius=size.maxDimension * .68f))
+    val pitch = 26.dp.toPx()
+    val color = Paper.gridLine
+    var x = center.x % pitch
+    while(x < size.width) { drawLine(color, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()); x += pitch }
+    var y = center.y % pitch
+    while(y < size.height) { drawLine(color, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()); y += pitch }
 }

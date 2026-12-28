@@ -11,6 +11,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
@@ -114,7 +117,7 @@ import kotlin.math.*
                     Spacer(Modifier.width(5.dp))
                     Text("返回",style=Paper.label.copy(fontSize=13.sp),color=Paper.ink)
                 }
-                Text(e.fig+" · "+e.en,fontFamily=Paper.latin,fontSize=15.sp,color=Paper.muted,
+                Text(e.fig+" · "+e.en,style=Paper.micro.copy(fontSize=11.5.sp),color=Paper.muted,
                     maxLines=1,overflow=TextOverflow.Ellipsis,
                     textAlign=androidx.compose.ui.text.style.TextAlign.Center,
                     modifier=Modifier.align(Alignment.Center).padding(horizontal=92.dp))
@@ -210,9 +213,14 @@ import kotlin.math.*
                     rate={speed=if(speed==2f).25f else speed*2})
             }
         }
-        val drawerShape=androidx.compose.foundation.shape.RoundedCornerShape(topStart=10.dp,topEnd=10.dp)
-        Column(Modifier.fillMaxWidth().height(height-top).clip(drawerShape).align(Alignment.BottomCenter)
-            .background(Paper.elevated).border(1.dp,Paper.strong,drawerShape)) {
+        val drawerShape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp)
+        Column(
+            Modifier.fillMaxWidth().height(height-top)
+                .shadow(if(Paper.dark) 0.dp else 14.dp,drawerShape,ambientColor=Paper.shadow,spotColor=Paper.shadow)
+                .clip(drawerShape)
+                .align(Alignment.BottomCenter)
+                .background(Paper.elevated)
+        ) {
             Column(Modifier.fillMaxWidth().draggable(dragHandle,Orientation.Vertical,onDragStopped={ velocity->
                 val projected=(drag ?: fraction)+velocity*.12f/total
                 dock=stops.indices.minBy{abs(stops[it]-projected)}
@@ -281,7 +289,8 @@ import kotlin.math.*
                 if(tab==1 && inspecting)musclesScroll.scrollTo(0)
             }
             val scroll=when(tab){0->stepsScroll;1->musclesScroll;else->errorScroll}
-            Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal=Paper.gutter)) {
+            Box(Modifier.weight(1f).fillMaxWidth()){
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal=Paper.gutter)) {
                 when(tab) {
                     0->{
                         if(stats!=null){
@@ -360,7 +369,10 @@ import kotlin.math.*
                         BookRows(e,fault)
                     }
                 }
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(76.dp))
+            }
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent,Paper.elevated))))
             }
         }
         if(safety) {
@@ -410,11 +422,19 @@ import kotlin.math.*
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Box(Modifier.heightIn(min=48.dp).clickable(onClick=toggle),contentAlignment=Alignment.Center){
-            Row(Modifier.height(34.dp).clip(Paper.corner)
+            Row(Modifier.height(36.dp)
+                .then(
+                    if(!playing && !Paper.dark) Modifier.shadow(
+                        elevation=4.dp,
+                        shape=Paper.pill,
+                        ambientColor=Paper.shadow,
+                        spotColor=Paper.shadow
+                    ) else Modifier
+                )
+                .clip(Paper.pill)
                 .background(if(playing)Paper.action else Paper.elevated)
-                .border(1.dp,if(playing)Paper.action else Paper.strong,Paper.corner)
-                .padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                .padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 Canvas(Modifier.size(7.dp)){
                     val c=if(playing)Paper.onAction else Paper.ink
                     if(playing){
@@ -449,7 +469,7 @@ import kotlin.math.*
 }
 
 @Composable private fun Grip(){
-    Box(Modifier.width(36.dp).height(3.5.dp).background(Paper.strong,Paper.corner))
+    Box(Modifier.width(38.dp).height(4.dp).clip(CircleShape).background(Paper.strong))
 }
 
 @Composable private fun BoxScope.Legend(compare:Boolean) {

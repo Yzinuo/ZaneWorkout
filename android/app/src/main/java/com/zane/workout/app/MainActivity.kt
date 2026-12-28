@@ -12,14 +12,20 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
@@ -49,7 +55,7 @@ class MainActivity:ComponentActivity() {
                 SideEffect {
                     val window=(view.context as? android.app.Activity)?.window ?: return@SideEffect
                     window.statusBarColor=Paper.canvas.toArgb()
-                    window.navigationBarColor=Paper.elevated.toArgb()
+                    window.navigationBarColor=Paper.canvas.toArgb()
                     val ctrl=WindowCompat.getInsetsController(window,view)
                     ctrl.isAppearanceLightStatusBars=!isDark
                     ctrl.isAppearanceLightNavigationBars=!isDark
@@ -91,6 +97,8 @@ class MainActivity:ComponentActivity() {
                             when{
                                 currentRoute.isEmpty() -> saved.SaveableStateProvider("home"){ Home(t) }
                                 currentRoute=="settings" -> CoachSettings(pop)
+                                currentRoute=="plan" -> PlanGenerator(t,initialPlanId=null,onApplied=pop,back=pop)
+                                currentRoute.startsWith("plan:") -> PlanGenerator(t,initialPlanId=currentRoute.removePrefix("plan:"),onApplied=pop,back=pop)
                                 currentRoute=="ask" -> BookAsk(localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
                                 currentRoute.startsWith("ask:") -> BookAsk(exerciseName=currentRoute.removePrefix("ask:"),localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
                                 else -> Coach(t,t.exercises.getValue(currentRoute.substringBefore(':')),pop,
@@ -101,7 +109,7 @@ class MainActivity:ComponentActivity() {
                     }else if(data?.isFailure==true){
                         android.util.Log.e("Training","Open failed",data?.exceptionOrNull())
                         Stamp("未能打开训练记录 · 重试",true){retry++}
-                    }else Text("Zane",style=Paper.title.copy(fontFamily=Paper.latin))
+                    }else Text("Zane",style=Paper.display,color=Paper.ink)
                 }
             }
         }
@@ -118,6 +126,7 @@ class MainActivity:ComponentActivity() {
     var detail by rememberSaveable{mutableStateOf("")}
     var issue by rememberSaveable{mutableStateOf(false)}
     var atlasFull by rememberSaveable{mutableStateOf(false)}
+    var inlineRestVisible by rememberSaveable{mutableStateOf(false)}
     var restStartedAtMs by rememberSaveable(diary.date){mutableLongStateOf(0L)}
     var restTargetSec by rememberSaveable{mutableIntStateOf(90)}
     var restElapsed by remember{mutableIntStateOf(0)}
@@ -159,6 +168,7 @@ class MainActivity:ComponentActivity() {
         restTargetSec=presets[(presets.indexOf(restTargetSec)+1)%presets.size]
         restAlerted=restElapsed>=restTargetSec
     }
+    val restRunning=restStartedAtMs>0L
     val imeVisible=WindowInsets.ime.getBottom(density)>0
     val hasApiKey=Config.read(ctx).key.isNotBlank()
 
@@ -166,8 +176,8 @@ class MainActivity:ComponentActivity() {
         BackHandler{detail=""}
         var sex by remember{mutableStateOf(t.book.sex)}
         var fav by remember{mutableStateOf(t.book.favorites)}
-        Column(Modifier.fillMaxSize()){
-            if(restStartedAtMs>0L){
+        Column(Modifier.fillMaxSize().background(Paper.canvas)){
+            if(restRunning){
                 StickyRestBar(
                     elapsed=restElapsed,
                     targetSec=restTargetSec,
@@ -197,9 +207,16 @@ class MainActivity:ComponentActivity() {
         return
     }
     BackHandler(enabled=tab!=0){tab=0;atlasFull=false}
-    Column(Modifier.fillMaxSize()){
-        if(diary.failed)Text("本地写入失败，请导出记录并检查存储空间",style=Paper.label,color=Paper.warning)
-        if(restStartedAtMs>0L){
+    Column(Modifier.fillMaxSize().background(Paper.canvas)){
+        if(diary.failed){
+            Text(
+                "本地写入失败，请导出记录并检查存储空间",
+                style=Paper.caption,
+                color=Paper.warning,
+                modifier=Modifier.fillMaxWidth().background(Paper.warnFill).padding(horizontal=Paper.gutter,vertical=8.dp)
+            )
+        }
+        if(restRunning && !(tab==0 && inlineRestVisible)){
             StickyRestBar(
                 elapsed=restElapsed,
                 targetSec=restTargetSec,
@@ -215,8 +232,13 @@ class MainActivity:ComponentActivity() {
                     0->Today(
                         t=t,
                         d=diary,
+                        restElapsed=restElapsed,
+                        restTargetSec=restTargetSec,
+                        restRunning=restRunning,
+                        onCycleRestTarget=cycleRestTarget,
                         onRestStart=startRest,
                         onRestClear=clearRest,
+                        onInlineRestVisible={inlineRestVisible=it},
                         open={fig,err->t.book.visit(fig);issue=err;detail=fig}
                     )
                     1->Atlas(
@@ -249,41 +271,96 @@ class MainActivity:ComponentActivity() {
                     )
                 }
             }
-            if(added.isNotEmpty())Text(added,modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=12.dp)
-                .background(Paper.action,Paper.corner).clickable{added="";tab=0}
-                .padding(horizontal=16.dp,vertical=12.dp),color=Paper.onAction,style=Paper.actionLabel)
+            if(added.isNotEmpty()){
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom=14.dp)
+                        .shadow(if(Paper.dark) 0.dp else 10.dp, Paper.pill, ambientColor=Paper.shadow, spotColor=Paper.shadow)
+                        .clip(Paper.pill)
+                        .background(Paper.action)
+                        .clickable{added="";tab=0}
+                        .padding(horizontal=20.dp,vertical=12.dp)
+                ){
+                    Text(added,color=Paper.onAction,style=Paper.actionLabel.copy(fontSize=13.5.sp))
+                }
+            }
         }
-        if(!imeVisible && (tab!=1 || !atlasFull)){
-            Rule(true)
-            Row(Modifier.fillMaxWidth().background(Paper.elevated)){
-                listOf("今日训练","动作解剖库","我的").forEachIndexed { i,title->
+        if(!imeVisible && (tab!=1 || !atlasFull) && !(tab==0 && inlineRestVisible)){
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Paper.canvas)
+                    .padding(horizontal=18.dp,vertical=8.dp),
+                horizontalArrangement=Arrangement.spacedBy(8.dp),
+                verticalAlignment=Alignment.CenterVertically
+            ){
+                listOf("训练","动作","我的").forEachIndexed { i,title->
                     val active=i==tab
-                    val color=if(active)Paper.ink else Paper.muted
-                    Column(Modifier.weight(1f).semantics{selected=active;role=Role.Tab}.clickable{
-                        if(i==2 && tab==2) profileResetKey++
-                        tab=i
-                    }.heightIn(min=58.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                        Box(Modifier.width(24.dp).height(2.dp).background(if(active)Paper.ink else Color.Transparent))
-                        Spacer(Modifier.height(8.dp))
-                        Canvas(Modifier.size(20.dp)){
-                            fun p(x:Float,y:Float)=Offset(size.width*x,size.height*y)
-                            val stroke=androidx.compose.ui.graphics.drawscope.Stroke(if(active)1.8.dp.toPx() else 1.5.dp.toPx())
-                            fun line(a:Offset,b:Offset)=drawLine(color,a,b,stroke.width,StrokeCap.Round)
-                            when(i){
-                                0->for(y in listOf(.2f,.5f,.8f)){
-                                    line(p(.08f,y),p(.15f,y+.07f));line(p(.15f,y+.07f),p(.25f,y-.06f));line(p(.4f,y),p(.91f,y))
-                                }
-                                1->{
-                                    for(x in listOf(.08f,.5f,.92f))line(p(x,.18f),p(x,.9f))
-                                    for(y in listOf(.13f,.84f))for(x in listOf(.08f,.92f))line(p(x,y),p(.5f,y+.08f))
-                                }
-                                else->{drawCircle(color,size.width*.18f,p(.5f,.27f),style=stroke)
-                                    drawArc(color,180f,180f,false,p(.13f,.57f),size.copy(width=size.width*.74f,height=size.height*.68f),style=stroke)}
+                    val iconColor=if(active) Paper.ink else Paper.tick
+                    val labelColor=if(active) Paper.ink else Paper.muted
+                    val pillShape=RoundedCornerShape(18.dp)
+                    Box(
+                        Modifier.weight(1f)
+                            .heightIn(min=54.dp)
+                            .then(
+                                if(active && !Paper.dark) Modifier.shadow(
+                                    elevation=8.dp,
+                                    shape=pillShape,
+                                    ambientColor=Paper.shadow,
+                                    spotColor=Paper.shadow
+                                ) else Modifier
+                            )
+                            .clip(pillShape)
+                            .background(if(active) Paper.elevated else Color.Transparent)
+                            .semantics{selected=active;role=Role.Tab}
+                            .clickable{
+                                if(i==2 && tab==2) profileResetKey++
+                                tab=i
                             }
+                            .padding(vertical=7.dp),
+                        contentAlignment=Alignment.Center
+                    ){
+                        Column(horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.spacedBy(3.dp)){
+                            Canvas(Modifier.size(21.dp)){
+                                fun p(x:Float,y:Float)=Offset(size.width*x,size.height*y)
+                                val sw=if(active) 2.dp.toPx() else 1.7.dp.toPx()
+                                val stroke=Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round)
+                                when(i){
+                                    0->{
+                                        drawLine(iconColor,p(.14f,.5f),p(.86f,.5f),sw,StrokeCap.Round)
+                                        drawRoundRect(iconColor,p(.18f,.24f),Size(size.width*.14f,size.height*.52f),CornerRadius(3.dp.toPx()),style=stroke)
+                                        drawRoundRect(iconColor,p(.68f,.24f),Size(size.width*.14f,size.height*.52f),CornerRadius(3.dp.toPx()),style=stroke)
+                                        drawLine(iconColor,p(.08f,.34f),p(.08f,.66f),sw,StrokeCap.Round)
+                                        drawLine(iconColor,p(.92f,.34f),p(.92f,.66f),sw,StrokeCap.Round)
+                                    }
+                                    1->{
+                                        drawRoundRect(iconColor,p(.16f,.16f),Size(size.width*.68f,size.height*.68f),CornerRadius(4.dp.toPx()),style=stroke)
+                                        drawLine(iconColor,p(.5f,.18f),p(.5f,.82f),sw,StrokeCap.Round)
+                                        drawLine(iconColor,p(.29f,.4f),p(.4f,.4f),sw*0.85f,StrokeCap.Round)
+                                        drawLine(iconColor,p(.6f,.4f),p(.71f,.4f),sw*0.85f,StrokeCap.Round)
+                                        drawLine(iconColor,p(.29f,.6f),p(.4f,.6f),sw*0.85f,StrokeCap.Round)
+                                        drawLine(iconColor,p(.6f,.6f),p(.71f,.6f),sw*0.85f,StrokeCap.Round)
+                                    }
+                                    else->{
+                                        drawCircle(iconColor,size.width*.17f,p(.5f,.3f),style=stroke)
+                                        drawArc(
+                                            iconColor,180f,180f,false,
+                                            p(.16f,.56f),
+                                            Size(size.width*.68f,size.height*.58f),
+                                            style=stroke
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                title,
+                                style=Paper.caption.copy(
+                                    fontSize=11.5.sp,
+                                    lineHeight=14.sp,
+                                    fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color=labelColor,
+                                maxLines=1
+                            )
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(title,style=Paper.caption.copy(fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal),color=color)
-                        Spacer(Modifier.height(6.dp))
                     }
                 }
             }
@@ -301,7 +378,7 @@ class MainActivity:ComponentActivity() {
 ){
     val pulse=rememberInfiniteTransition(label="rest_pulse")
     val dotAlpha by pulse.animateFloat(
-        initialValue=0.4f,targetValue=1f,
+        initialValue=0.45f,targetValue=1f,
         animationSpec=infiniteRepeatable(tween(900),RepeatMode.Reverse),
         label="rest_dot"
     )
@@ -313,46 +390,56 @@ class MainActivity:ComponentActivity() {
     val ratio=(elapsed.toFloat()/targetSec.coerceAtLeast(1)).coerceIn(0f,1f)
     val barColor=if(reached)Paper.brass else Paper.positive
 
-    Column(Modifier.fillMaxWidth().background(Paper.elevated)){
-        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=Paper.gutter,end=4.dp),
-            verticalAlignment=Alignment.CenterVertically){
-            Row(Modifier.weight(1f).heightIn(min=48.dp)
-                .clickable(onClick=onCycleTarget),
-                verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(barColor.copy(alpha=if(reached)1f else dotAlpha)))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if(reached)"已到 ${targetSec}s · +$mins:$secs" else "休息 $mins:$secs",
-                    style=Paper.number.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),
-                    color=if(reached)Paper.brass else Paper.ink
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("/ ${targetSec}s",style=Paper.micro,color=Paper.tick)
-            }
-            if(onReturnToday!=null){
-                Box(Modifier.heightIn(min=48.dp).clickable(onClick=onReturnToday).padding(horizontal=10.dp),
-                    contentAlignment=Alignment.Center){
-                    Text("回训练",style=Paper.caption,color=Paper.positive)
+    Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
+        StudioCard(
+            modifier=Modifier.fillMaxWidth(),
+            shape=Paper.pill,
+            containerColor=Paper.elevated,
+            contentPadding=PaddingValues(start=16.dp,end=6.dp,top=2.dp,bottom=2.dp),
+            elevation=if(Paper.dark) 0.dp else 8.dp
+        ){
+            Row(Modifier.fillMaxWidth().heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(
+                    Modifier.weight(1f).heightIn(min=46.dp).clickable(onClick=onCycleTarget),
+                    verticalAlignment=Alignment.CenterVertically
+                ){
+                    Box(
+                        Modifier.size(7.dp).clip(CircleShape)
+                            .background(barColor.copy(alpha=if(reached)1f else dotAlpha))
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        if(reached)"已到 ${targetSec}s · +$mins:$secs" else "休息 $mins:$secs",
+                        style=Paper.number.copy(fontSize=13.5.sp,fontWeight=FontWeight.SemiBold),
+                        color=if(reached)Paper.brass else Paper.ink
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.width(44.dp).height(4.dp).clip(Paper.pill).background(Paper.inset)){
+                        Box(Modifier.fillMaxWidth(ratio).fillMaxHeight().clip(Paper.pill).background(barColor))
+                    }
+                }
+                if(onReturnToday!=null){
+                    Box(
+                        Modifier.heightIn(min=44.dp).clickable(onClick=onReturnToday).padding(horizontal=8.dp),
+                        contentAlignment=Alignment.Center
+                    ){
+                        Text("回训练",style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),color=Paper.positive)
+                    }
+                }
+                Box(
+                    Modifier.heightIn(min=44.dp).clickable(onClick=onReset).padding(horizontal=8.dp),
+                    contentAlignment=Alignment.Center
+                ){
+                    Text("重置",style=Paper.caption,color=Paper.muted)
+                }
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).clickable(onClick=onClose)
+                        .semantics{contentDescription="关闭计时"},
+                    contentAlignment=Alignment.Center
+                ){
+                    Text("×",style=Paper.subtitle,color=Paper.muted)
                 }
             }
-            Box(Modifier.heightIn(min=48.dp).clickable(onClick=onReset).padding(horizontal=10.dp),
-                contentAlignment=Alignment.Center){
-                Text("重置",style=Paper.caption,color=Paper.muted)
-            }
-            Box(Modifier.size(48.dp).clickable(onClick=onClose)
-                .semantics{contentDescription="关闭计时"},contentAlignment=Alignment.Center){
-                Text("×",style=Paper.label,color=Paper.muted)
-            }
         }
-        Canvas(Modifier.fillMaxWidth().height(3.dp)){
-            drawRect(Paper.rule)
-            drawRect(barColor,size=size.copy(width=size.width*ratio))
-            for(mark in listOf(0.25f,0.5f,0.75f)){
-                val x=size.width*mark
-                drawLine(Paper.elevated,Offset(x,0f),Offset(x,size.height),1.dp.toPx())
-            }
-        }
-        Rule()
     }
 }
