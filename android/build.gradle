@@ -19,6 +19,9 @@ subprojects {
         }
         kotlinOptions { jvmTarget = "17" }
     }
+    dependencies {
+        testImplementation 'junit:junit:4.13.2'
+    }
     if (name != 'core-database') {
         apply plugin: 'org.jetbrains.kotlin.plugin.compose'
         android.buildFeatures.compose = true

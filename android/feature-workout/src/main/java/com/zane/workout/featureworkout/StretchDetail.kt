@@ -19,6 +19,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
@@ -87,15 +89,27 @@ private val stretchPlateCache = LruCache<String, ImageBitmap>(8)
                     contentScale=ContentScale.Fit,
                     modifier=Modifier.fillMaxSize().padding(10.dp)
                 )
-                Text(
-                    "点图放大",
-                    style=Paper.micro.copy(fontSize=10.5.sp),
-                    color=Color(0xFF5D554A),
-                    modifier=Modifier.align(Alignment.BottomEnd).padding(10.dp)
-                        .clip(Paper.pill)
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(10.dp)
+                        .size(32.dp)
+                        .clip(CircleShape)
                         .background(Color(0xECFAF7EE))
-                        .padding(horizontal=10.dp,vertical=4.dp)
-                )
+                        .semantics { contentDescription = "放大示范图" },
+                    contentAlignment=Alignment.Center
+                ){
+                    Canvas(Modifier.size(14.dp)){
+                        val sw=1.6.dp.toPx()
+                        val col=Color(0xFF5D554A)
+                        // Top-right expand arrow
+                        drawLine(col, Offset(size.width*.55f, size.height*.45f), Offset(size.width*.92f, size.height*.08f), sw, StrokeCap.Round)
+                        drawLine(col, Offset(size.width*.62f, size.height*.08f), Offset(size.width*.92f, size.height*.08f), sw, StrokeCap.Round)
+                        drawLine(col, Offset(size.width*.92f, size.height*.08f), Offset(size.width*.92f, size.height*.38f), sw, StrokeCap.Round)
+                        // Bottom-left expand arrow
+                        drawLine(col, Offset(size.width*.45f, size.height*.55f), Offset(size.width*.08f, size.height*.92f), sw, StrokeCap.Round)
+                        drawLine(col, Offset(size.width*.08f, size.height*.62f), Offset(size.width*.08f, size.height*.92f), sw, StrokeCap.Round)
+                        drawLine(col, Offset(size.width*.08f, size.height*.92f), Offset(size.width*.38f, size.height*.92f), sw, StrokeCap.Round)
+                    }
+                }
             } else {
                 Text("载入示范图…",style=Paper.caption,color=Paper.muted)
             }
@@ -205,12 +219,6 @@ private val stretchPlateCache = LruCache<String, ImageBitmap>(8)
                         .padding(horizontal=12.dp,vertical=12.dp)
                 )
             }
-            Text(
-                "双指缩放 · 双击放大或复原",
-                style=Paper.caption,
-                color=Color(0xFFBBB6AC),
-                modifier=Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom=18.dp)
-            )
         }
     }
 }

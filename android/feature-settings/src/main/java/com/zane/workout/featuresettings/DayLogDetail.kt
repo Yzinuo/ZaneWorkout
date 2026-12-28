@@ -50,13 +50,7 @@ import java.time.LocalDate
             Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),
             verticalAlignment=Alignment.CenterVertically
         ){
-            CircleIconButton("返回",containerColor=Paper.elevated,onClick=back){
-                Canvas(Modifier.size(16.dp)){
-                    val sw=2.dp.toPx()
-                    drawLine(Paper.ink,Offset(size.width*.65f,size.height*.18f),Offset(size.width*.28f,center.y),sw,StrokeCap.Round)
-                    drawLine(Paper.ink,Offset(size.width*.28f,center.y),Offset(size.width*.65f,size.height*.82f),sw,StrokeCap.Round)
-                }
-            }
+            BackButton(onClick=back)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)){
                 Row(verticalAlignment=Alignment.CenterVertically){

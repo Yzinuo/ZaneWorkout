@@ -41,41 +41,27 @@ import kotlinx.coroutines.*
     )
 }
 
-@Composable internal fun TopBar(title:String,subtitle:String="",back:()->Unit){
+@Composable internal fun TopBar(
+    title:String,
+    subtitle:String="",
+    back:()->Unit,
+    trailing:(@Composable RowScope.()->Unit)?=null
+){
     Row(
-        Modifier.fillMaxWidth().background(Paper.canvas).padding(horizontal=14.dp,vertical=8.dp),
+        Modifier.fillMaxWidth().background(Paper.canvas).padding(horizontal=12.dp,vertical=6.dp),
         verticalAlignment=Alignment.CenterVertically
     ){
-        Row(
-            Modifier.heightIn(min=40.dp)
-                .then(
-                    if(!Paper.dark) Modifier.shadow(
-                        elevation=6.dp,
-                        shape=Paper.pill,
-                        ambientColor=Paper.shadow,
-                        spotColor=Paper.shadow
-                    ) else Modifier
-                )
-                .clip(Paper.pill)
-                .background(Paper.elevated)
-                .clickable(onClick=back)
-                .padding(horizontal=13.dp,vertical=9.dp),
-            verticalAlignment=Alignment.CenterVertically
-        ){
-            Canvas(Modifier.size(8.dp,12.dp)){
-                val sw=1.8.dp.toPx()
-                drawLine(Paper.ink,Offset(size.width*.8f,0f),Offset(size.width*.15f,center.y),sw,StrokeCap.Round)
-                drawLine(Paper.ink,Offset(size.width*.15f,center.y),Offset(size.width*.8f,size.height),sw,StrokeCap.Round)
-            }
-            Spacer(Modifier.width(6.dp))
-            Text("返回",style=Paper.caption.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.ink)
-        }
-        Spacer(Modifier.width(12.dp))
+        BackButton(onClick=back)
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)){
             Text(title,style=Paper.title.copy(fontSize=18.sp),maxLines=1)
             if(subtitle.isNotEmpty()){
                 Text(subtitle,style=Paper.caption.copy(fontSize=12.sp),color=Paper.muted,maxLines=1)
             }
+        }
+        if(trailing!=null){
+            Spacer(Modifier.width(8.dp))
+            trailing()
         }
     }
 }
@@ -121,7 +107,7 @@ import kotlinx.coroutines.*
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("后端已配置密钥时请留空。手填密钥会发送给所选后端，仅支持 HTTPS 或本机回环地址。",style=Paper.caption,color=Paper.muted)
+                Text("留空则使用后端默认密钥",style=Paper.caption,color=Paper.muted)
             }
 
             PrimaryAction(if(busy)"检测中…" else "保存并测试连接",Modifier.fillMaxWidth(),enabled=!busy){

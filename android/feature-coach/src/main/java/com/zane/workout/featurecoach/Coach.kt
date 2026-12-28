@@ -6,6 +6,13 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +51,7 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
 ){
     val ctx=LocalContext.current
     val focus=LocalFocusManager.current
+    val haptic=LocalHapticFeedback.current
     val scope=rememberCoroutineScope()
     val sex=t.book.sex
     val nodes=t.catalog.nodes.getValue(sex)
@@ -118,6 +127,7 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
         if(existing!=null){
             markedList=markedList.filterNot{it.id==id}
             if(lastPickedId==id) lastPickedId=markedList.lastOrNull()?.id
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         } else {
             if(markedList.size>=6){
                 message="最多同时标出 6 个部位"
@@ -126,6 +136,7 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
             markedList=markedList+MarkedPart(id,activeRole)
             lastPickedId=id
             message=""
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
 
@@ -198,10 +209,20 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
 
     val primeSummary=remember(sex,e.fig){nodes.summary(binding.prime)}
 
-    Column(Modifier.fillMaxSize().background(Paper.canvas).imePadding()){
-        when(currentStep){
+    AnimatedContent(
+        targetState=currentStep,
+        modifier=Modifier.fillMaxSize().background(Paper.canvas).imePadding(),
+        transitionSpec={
+            val forward=targetState.ordinal>=initialState.ordinal
+            (slideInHorizontally(spring(dampingRatio=0.9f,stiffness=420f)){ if(forward) it/5 else -it/5 } + fadeIn()) togetherWith
+                (slideOutHorizontally(spring(dampingRatio=0.9f,stiffness=420f)){ if(forward) -it/6 else it/6 } + fadeOut())
+        },
+        label="coach_step"
+    ){ step->
+    Column(Modifier.fillMaxSize().background(Paper.canvas)){
+        when(step){
             CoachStep.PICK_3D -> {
-                TopBar(e.zh,"01 / 02 · 点选感受部位",back)
+                TopBar(e.zh,"点选感受部位",back,trailing={ StepIndicator(step=0) })
                 // Full-screen 3D picking canvas
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()){
                     AnatomyStage(
@@ -244,6 +265,24 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                         StageToolChip(if(peel)"还原浅层" else "剥离浅层",peel){ peel=!peel }
                         StageToolChip("转面",false){ flip++ }
                         StageToolChip("复位",false){ lastPickedId=null; reset++ }
+                    }
+                    // In-stage immediate visual confirmation of last picked muscle
+                    val pickedPart=lastPickedId?.let{ id-> markedList.find{it.id==id} }
+                    if(pickedPart!=null){
+                        val pickedName=nodes[pickedPart.id]?.zh ?: "#${pickedPart.id}"
+                        val badgeColor=if(pickedPart.role==PartRole.COMPENSATING) Paper.warning else Paper.assist
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom=66.dp)
+                                .shadow(if(Paper.dark) 0.dp else 8.dp,Paper.pill,ambientColor=Paper.shadow,spotColor=Paper.shadow)
+                                .clip(Paper.pill)
+                                .background(Paper.action)
+                                .padding(horizontal=13.dp,vertical=6.dp),
+                            verticalAlignment=Alignment.CenterVertically
+                        ){
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(badgeColor))
+                            Spacer(Modifier.width(6.dp))
+                            Text(pickedName,style=Paper.caption.copy(fontSize=12.5.sp,fontWeight=FontWeight.SemiBold),color=Paper.onAction)
+                        }
                     }
                     // Bottom-center role toggle pill floating above tray
                     Row(
@@ -288,8 +327,8 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                 ){
                     if(markedList.isEmpty()){
                         Text(
-                            "直接在 3D 模型上点击抢发力或不舒服的肌肉（可多选，深层肌群可点右上角「剥离浅层」）。",
-                            style=Paper.caption.copy(fontSize=13.sp,lineHeight=19.sp),
+                            "点选 3D 肌肉 · 可多选",
+                            style=Paper.caption.copy(fontSize=13.sp),
                             color=Paper.muted
                         )
                     } else {
@@ -311,7 +350,7 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                                     Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        "$name · ${if(part.role==PartRole.COMPENSATING)"代偿" else "不适"}",
+                                        "$name · ${if(part.role==PartRole.COMPENSATING)"代偿" else "不适"} ⇄",
                                         style=Paper.caption.copy(fontSize=12.5.sp),
                                         color=Paper.ink
                                     )
@@ -327,7 +366,6 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                                 }
                             }
                         }
-                        Text("轻点下方标签可切换「代偿 / 不适」",style=Paper.micro,color=Paper.tick)
                     }
                     if(message.isNotEmpty()){
                         Text(message,style=Paper.caption,color=Paper.warning)
@@ -347,9 +385,9 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
             }
 
             CoachStep.DESCRIBE -> {
-                TopBar(e.zh,"02 / 02 · 补充感受",back={
+                TopBar(e.zh,"补充感受",back={
                     if(!busy) currentStep=CoachStep.PICK_3D
-                })
+                },trailing={ StepIndicator(step=1) })
                 if(hasRedFlag){
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal=Paper.gutter,vertical=4.dp)
@@ -361,7 +399,7 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                         Box(Modifier.size(7.dp).clip(CircleShape).background(Paper.warning))
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "检测到急痛/麻木/拉伤等安全信号：提交后将优先展示停练提醒及客观解剖结构参考，不给出继续训练口令。",
+                            "检测到急痛/麻木/拉伤等安全信号：提交后将优先展示停练提醒及客观解剖结构参考。",
                             style=Paper.caption.copy(fontSize=12.5.sp,lineHeight=18.sp),
                             color=Paper.warning
                         )
@@ -376,11 +414,11 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                         StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(14.dp)){
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                                 Text(
-                                    if(markedList.isEmpty())"未标记 3D 部位" else "已在 3D 标出 ${markedList.size} 处部位",
+                                    if(markedList.isEmpty())"未标记 3D 部位" else "已标出 ${markedList.size} 处部位",
                                     style=Paper.subtitle,
                                     modifier=Modifier.weight(1f)
                                 )
-                                QuietAction(if(markedList.isEmpty())"去 3D 标点 ›" else "修改 3D ›",color=Paper.positive,align=Alignment.CenterEnd){
+                                QuietAction(if(markedList.isEmpty())"去 3D 标点 ›" else "修改 ›",color=Paper.positive,align=Alignment.CenterEnd){
                                     if(!busy) currentStep=CoachStep.PICK_3D
                                 }
                             }
@@ -425,25 +463,26 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                             }
                         }
 
-                        // Quick symptom tags (4 separate soft floating tiles)
-                        SectionEyebrow("补充感受（可多选）",modifier=Modifier.padding(top=4.dp))
-                        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            listOf("目标肌没感觉","这里在抢发力代偿","发紧或轻微卡顿","手臂/下背先力竭").chunked(2).forEach { row->
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                                    row.forEach { tag->
-                                        val chosen=tag in tags
-                                        StudioCard(
-                                            modifier=Modifier.weight(1f).heightIn(min=52.dp),
-                                            shape=RoundedCornerShape(16.dp),
-                                            containerColor=if(chosen) Paper.action else Paper.elevated,
-                                            contentPadding=PaddingValues(horizontal=12.dp,vertical=14.dp),
-                                            elevation=if(chosen || Paper.dark) 0.dp else 8.dp,
-                                            onClick={ if(!busy) tags=if(chosen) tags-tag else tags+tag }
-                                        ){
-                                            Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+                        // Unified symptom tags + note input inside ONE cohesive card
+                        StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(16.dp)){
+                            Text("描述感受",style=Paper.subtitle,color=Paper.ink)
+                            Spacer(Modifier.height(10.dp))
+                            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                listOf("目标肌没感觉","这里在抢发力代偿","发紧或轻微卡顿","手臂/下背先力竭").chunked(2).forEach { row->
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        row.forEach { tag->
+                                            val chosen=tag in tags
+                                            Box(
+                                                Modifier.weight(1f).heightIn(min=46.dp)
+                                                    .clip(RoundedCornerShape(13.dp))
+                                                    .background(if(chosen) Paper.action else Paper.inset)
+                                                    .clickable{ if(!busy) tags=if(chosen) tags-tag else tags+tag }
+                                                    .padding(horizontal=10.dp,vertical=11.dp),
+                                                contentAlignment=Alignment.Center
+                                            ){
                                                 Text(
                                                     tag,
-                                                    style=Paper.label.copy(fontSize=13.5.sp,fontWeight=if(chosen) FontWeight.SemiBold else FontWeight.Normal),
+                                                    style=Paper.label.copy(fontSize=13.sp,fontWeight=if(chosen) FontWeight.SemiBold else FontWeight.Normal),
                                                     color=if(chosen) Paper.onAction else Paper.ink,
                                                     maxLines=1,
                                                     overflow=TextOverflow.Ellipsis
@@ -453,56 +492,16 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                                     }
                                 }
                             }
-                        }
-
-                        // Voice + text note card
-                        SectionEyebrow("一句话补充",modifier=Modifier.padding(top=4.dp))
-                        StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(14.dp)){
+                            Spacer(Modifier.height(12.dp))
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment=Alignment.CenterVertically,
                                 horizontalArrangement=Arrangement.spacedBy(8.dp)
                             ){
                                 Box(Modifier.weight(1f)){
-                                    Field(note,"例如：下放到底端时肩前侧发紧、胸没感觉"){ if(!busy) note=it.take(500) }
+                                    Field(note,"补充细节，如：下放底端肩前侧发紧"){ if(!busy) note=it.take(500) }
                                 }
                                 VoiceButton(enabled=!busy,onClick=::launchSpeech)
-                            }
-                        }
-
-                        // Web search quick toggle card
-                        StudioCard(
-                            modifier=Modifier.fillMaxWidth(),
-                            contentPadding=PaddingValues(horizontal=16.dp,vertical=14.dp),
-                            onClick={ if(!busy) enableWebSearch=!enableWebSearch }
-                        ){
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                Column(Modifier.weight(1f)){
-                                    Row(verticalAlignment=Alignment.CenterVertically){
-                                        Box(Modifier.size(7.dp).clip(CircleShape).background(if(enableWebSearch) Paper.positive else Paper.tick))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("DeepSeek 联网检索权威解剖资料",style=Paper.subtitle.copy(fontSize=14.5.sp),color=Paper.ink)
-                                    }
-                                    Text(
-                                        if(enableWebSearch)"并发检索本地 9 本教材 + 权威解剖网页（约 4–8 秒）"
-                                        else "已关闭联网，仅用本地 9 本教材分析（更快）",
-                                        style=Paper.caption,
-                                        color=Paper.muted,
-                                        modifier=Modifier.padding(start=15.dp,top=2.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Box(
-                                    Modifier.clip(Paper.pill)
-                                        .background(if(enableWebSearch) Paper.positive else Paper.inset)
-                                        .padding(horizontal=12.dp,vertical=6.dp)
-                                ){
-                                    Text(
-                                        if(enableWebSearch)"已开" else "已关",
-                                        style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),
-                                        color=if(enableWebSearch) Color.White else Paper.muted
-                                    )
-                                }
                             }
                         }
 
@@ -513,9 +512,29 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                 }
                 Column(
                     Modifier.fillMaxWidth().background(Paper.canvas)
-                        .padding(horizontal=Paper.gutter,vertical=12.dp),
-                    verticalArrangement=Arrangement.spacedBy(2.dp)
+                        .padding(horizontal=Paper.gutter,vertical=10.dp),
+                    verticalArrangement=Arrangement.spacedBy(6.dp)
                 ){
+                    // Compact web search preference row right above submit CTA
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal=4.dp),
+                        verticalAlignment=Alignment.CenterVertically
+                    ){
+                        Text("联网检索",style=Paper.caption.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.ink)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if(enableWebSearch)"教材 + 网页" else "仅本地教材",
+                            style=Paper.caption,
+                            color=Paper.muted,
+                            modifier=Modifier.weight(1f)
+                        )
+                        CompactToggle(
+                            checked=enableWebSearch,
+                            onCheckedChange={ if(!busy) enableWebSearch=it },
+                            enabled=!busy,
+                            contentDescription="联网检索"
+                        )
+                    }
                     PrimaryAction(
                         text=if(busy) (if(enableWebSearch)"检索教材与联网分析中…" else "解剖分析中…") else "AI 解剖分析与改法",
                         modifier=Modifier.fillMaxWidth(),
@@ -667,12 +686,16 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                             (compensatingSet+discomfortSet).toList()
                         } else res.compensatingIds.ifEmpty{ if(res.compare) binding.compensation else emptyList() }
                         StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(6.dp)){
+                            val primeActive=resultFocusId!=null && resultFocusId in binding.prime
+                            val compActive=resultFocusId!=null && resultFocusId in compDisplayIds
                             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)){
                                 Column(
                                     Modifier.weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
+                                        .background(if(primeActive) Paper.tint else Color.Transparent)
                                         .clickable{
                                             resultFocusId=binding.prime.firstOrNull(); reset++; stageInResult=true
+                                            scrollToTop(scope,scroll)
                                         }.padding(12.dp)
                                 ){
                                     LegendDot(Paper.positive,"目标主练肌")
@@ -688,8 +711,10 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                                     Column(
                                         Modifier.weight(1f)
                                             .clip(RoundedCornerShape(14.dp))
+                                            .background(if(compActive) Paper.warnFill else Color.Transparent)
                                             .clickable{
                                                 resultFocusId=compDisplayIds.firstOrNull(); reset++; stageInResult=true
+                                                scrollToTop(scope,scroll)
                                             }.padding(12.dp)
                                     ){
                                         val compColor=if(discomfortSet.isNotEmpty() && compensatingSet.isEmpty()) Paper.assist else Paper.warning
@@ -854,6 +879,19 @@ private enum class CoachStep { PICK_3D, DESCRIBE, RESULT }
                     }
                 }
             }
+        }
+    }
+    }
+}
+
+@Composable private fun StepIndicator(step:Int){
+    Row(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
+        repeat(2){ i->
+            Box(
+                Modifier.width(if(i==step) 22.dp else 10.dp).height(5.dp)
+                    .clip(Paper.pill)
+                    .background(if(i<=step) Paper.ink else Paper.strong)
+            )
         }
     }
 }

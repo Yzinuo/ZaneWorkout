@@ -30,6 +30,25 @@ import com.zane.workout.coredatabase.*
 import com.zane.workout.coreanatomy3d.*
 import kotlin.math.*
 
+internal object LessonPhaseSync {
+    fun progressForStep(index:Int, count:Int):Float {
+        if(count<=1) return 0f
+        val clamped=index.coerceIn(0,count-1)
+        return (clamped.toFloat()/(count-1).toFloat())*0.92f
+    }
+    fun stepForProgress(progress:Float, count:Int):Int {
+        if(count<=1) return 0
+        val normalized=(progress.coerceIn(0f,1f)/0.92f).coerceIn(0f,1f)
+        return round(normalized*(count-1)).toInt().coerceIn(0,count-1)
+    }
+}
+
+internal data class TabSelection(val marked:Int?, val inspecting:Boolean)
+
+internal fun resolveTabSwitchSelection(targetTab:Int, currentMarked:Int?):TabSelection =
+    if(targetTab==1 && currentMarked!=null) TabSelection(currentMarked,true)
+    else TabSelection(null,false)
+
 @Composable fun Detail(e:Exercise,nodes:Map<Int,Node>,sex:String,book:Notebook,initialCue:Int?,favorite:Boolean,
     toggleFavorite:()->Unit,switch:()->Unit,back:()->Unit,add:(()->Unit)?=null,noted:(String,String)->Unit,
     savedNote:String=book.note(e.fig),stats:ExercisePersonalStats?=null) {
@@ -69,8 +88,16 @@ import kotlin.math.*
     fun clearSelection(){marked=null;inspecting=false}
     fun rest(){motionMode=false;playing=false;progress=0f;clearSelection();reset++}
     fun changeTab(next:Int){
-        if(motionMode)rest()
-        tab=next;clearSelection();issue=null;reset++;reveal=true
+        val resolved=resolveTabSwitchSelection(next,marked)
+        if(motionMode){
+            motionMode=false;playing=false;progress=0f
+        }
+        tab=next
+        marked=resolved.marked
+        inspecting=resolved.inspecting
+        issue=null
+        reset++
+        reveal=true
     }
     fun showIssue(i:Int){
         changeTab(2);issue=i;playing=false
@@ -106,21 +133,12 @@ import kotlin.math.*
                 else->changeTab(0) }
         }
         Column(Modifier.fillMaxWidth().height(top).graphPaper()) {
-            Box(Modifier.fillMaxWidth().background(Paper.canvas).heightIn(min=48.dp).padding(horizontal=14.dp)) {
-                Row(Modifier.align(Alignment.CenterStart).heightIn(min=48.dp).clickable(onClick=back).padding(end=10.dp),
-                    verticalAlignment=Alignment.CenterVertically){
-                    Canvas(Modifier.size(8.dp,12.dp)){
-                        val sw=1.5.dp.toPx()
-                        drawLine(Paper.ink,Offset(size.width*.8f,0f),Offset(size.width*.15f,center.y),sw,StrokeCap.Round)
-                        drawLine(Paper.ink,Offset(size.width*.15f,center.y),Offset(size.width*.8f,size.height),sw,StrokeCap.Round)
-                    }
-                    Spacer(Modifier.width(5.dp))
-                    Text("返回",style=Paper.label.copy(fontSize=13.sp),color=Paper.ink)
-                }
-                Text(e.fig+" · "+e.en,style=Paper.micro.copy(fontSize=11.5.sp),color=Paper.muted,
+            Box(Modifier.fillMaxWidth().background(Paper.canvas).heightIn(min=52.dp).padding(horizontal=10.dp)) {
+                BackButton(onClick=back,modifier=Modifier.align(Alignment.CenterStart))
+                Text(e.en,style=Paper.caption.copy(fontSize=12.5.sp),color=Paper.muted,
                     maxLines=1,overflow=TextOverflow.Ellipsis,
                     textAlign=androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier=Modifier.align(Alignment.Center).padding(horizontal=92.dp))
+                    modifier=Modifier.align(Alignment.Center).padding(horizontal=88.dp))
                 Row(Modifier.align(Alignment.CenterEnd),verticalAlignment=Alignment.CenterVertically){
                     if(motionMode && animated){
                         OutlineAction("回解剖",onClick=::rest)
@@ -293,38 +311,63 @@ import kotlin.math.*
             Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal=Paper.gutter)) {
                 when(tab) {
                     0->{
+                        val activeStep by remember(e.lesson.steps.size){
+                            derivedStateOf {
+                                if(motionMode || playing || progress>0f) LessonPhaseSync.stepForProgress(progress,e.lesson.steps.size)
+                                else -1
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                         if(stats!=null){
                             val rm=if(stats.best1RmKg>0.0) " · 估 1RM "+String.format(java.util.Locale.US,"%.1f",stats.best1RmKg)+" kg" else ""
-                            Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
-                                Box(Modifier.size(6.dp).background(Paper.positive))
-                                Spacer(Modifier.width(7.dp))
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom=10.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Paper.tint)
+                                    .padding(horizontal=12.dp,vertical=9.dp),
+                                verticalAlignment=Alignment.CenterVertically
+                            ){
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(Paper.positive))
+                                Spacer(Modifier.width(8.dp))
                                 Text("上次 ${stats.lastBestLabel}$rm · ${stats.sessions} 次",
-                                    style=Paper.number.copy(fontSize=12.sp),color=Paper.positive)
+                                    style=Paper.number.copy(fontSize=12.sp,fontWeight=FontWeight.SemiBold),color=Paper.positive)
                             }
-                            Rule()
                         }
                         if(note.isNotBlank()){
-                            Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
-                                Box(Modifier.width(2.dp).height(26.dp).background(Paper.brass))
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom=10.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Paper.canvas)
+                                    .padding(start=12.dp,end=8.dp,top=6.dp,bottom=6.dp),
+                                verticalAlignment=Alignment.CenterVertically
+                            ){
+                                Box(Modifier.width(3.dp).height(24.dp).clip(Paper.pill).background(Paper.brass))
                                 Spacer(Modifier.width(10.dp))
-                                Text(note,style=Paper.subtitle,color=Paper.ink,modifier=Modifier.weight(1f))
-                                QuietAction("编辑",align=Alignment.CenterEnd){editing=true}
+                                Text(note,style=Paper.subtitle.copy(fontSize=14.5.sp),color=Paper.ink,modifier=Modifier.weight(1f))
+                                QuietAction("编辑",align=Alignment.CenterEnd,modifier=Modifier.padding(horizontal=6.dp)){editing=true}
                             }
-                            Rule()
                         } else if(!undoNote.isNullOrBlank()){
                             QuietAction("撤销删除个人口令",color=Paper.ink){save(undoNote.orEmpty());undoNote=null}
-                            Rule()
                         }
-                        LessonNotes(e,animated,openFault=::showIssue,seek={time->
-                            clearSelection();motionMode=true;progress=time;playing=false;dock=1
-                        },focusMuscle={
-                            changeTab(1);inspect(binding.prime.first());dock=1
-                        })
+                        LessonNotes(
+                            e=e,
+                            activeStep=activeStep,
+                            openFault=::showIssue,
+                            seek={time->
+                                clearSelection()
+                                if(animated) motionMode=true
+                                progress=time
+                                playing=false
+                                dock=1
+                            },
+                            focusMuscle={
+                                changeTab(1);inspect(binding.prime.first());dock=1
+                            }
+                        )
                         if(note.isBlank()){
+                            Spacer(Modifier.height(4.dp))
                             QuietAction("＋ 记一条个人口令",color=Paper.ink){editing=true}
-                            Rule()
                         }
-
                     }
                     1->MuscleList(nodes,binding,marked,inspecting){ id->
                         inspect(id)
