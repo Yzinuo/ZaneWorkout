@@ -47,6 +47,10 @@ import com.zane.workout.featureworkout.Today
 import kotlinx.coroutines.*
 
 class MainActivity:ComponentActivity() {
+    companion object {
+        private var coldSplashPlayed = false
+    }
+
     private var openLift by mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent:Intent){
@@ -82,57 +86,73 @@ class MainActivity:ComponentActivity() {
                     ctrl.isAppearanceLightStatusBars=!isDark
                     ctrl.isAppearanceLightNavigationBars=!isDark
                 }
-                Box(Modifier.fillMaxSize().background(Paper.canvas).safeDrawingPadding(),contentAlignment=Alignment.Center) {
-                    var retry by remember{mutableIntStateOf(0)}
-                    val data by produceState<Result<Training>?>(null,retry) {
-                        withContext(AndroidUiDispatcher.Main){
-                            value=withContext(Dispatchers.IO){runCatching{Training.open(applicationContext)}}
-                        }
+                val launchSplash = rememberSaveable {
+                    val shouldShow = !coldSplashPlayed && intent.action != RestAlerts.OPEN
+                    coldSplashPlayed = true
+                    shouldShow
+                }
+                var showSplash by rememberSaveable { mutableStateOf(launchSplash) }
+                var retry by remember{mutableIntStateOf(0)}
+                val data by produceState<Result<Training>?>(null,retry) {
+                    withContext(AndroidUiDispatcher.Main){
+                        value=withContext(Dispatchers.IO){runCatching{Training.open(applicationContext)}}
                     }
-                    val t=data?.getOrNull()
-                    if(t!=null){
-                        LaunchedEffect(t){ Paper.useDark(t.book.theme=="nocturne") }
-                        DisposableEffect(t){
-                            val observer=LifecycleEventObserver{_,event->
-                                if(event==Lifecycle.Event.ON_RESUME){
-                                    val now=java.time.LocalDate.now().toString()
-                                    if(t.diary.value.date==now || java.time.LocalTime.now().hour !in 0..4) t.refreshDate(now)
+                }
+                val t=data?.getOrNull()
+                Box(Modifier.fillMaxSize().background(Paper.canvas)) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.Center) {
+                        if(t!=null){
+                            LaunchedEffect(t){ Paper.useDark(t.book.theme=="nocturne") }
+                            DisposableEffect(t){
+                                val observer=LifecycleEventObserver{_,event->
+                                    if(event==Lifecycle.Event.ON_RESUME){
+                                        val now=java.time.LocalDate.now().toString()
+                                        if(t.diary.value.date==now || java.time.LocalTime.now().hour !in 0..4) t.refreshDate(now)
+                                    }
+                                }
+                                lifecycle.addObserver(observer)
+                                onDispose{lifecycle.removeObserver(observer)}
+                            }
+                            var routes by rememberSaveable { mutableStateOf(listOf<String>()) }
+                            val saved=rememberSaveableStateHolder()
+                            val push:(String)->Unit = { next ->
+                                if(next.isNotEmpty() && routes.lastOrNull()!=next) routes = routes + next
+                            }
+                            val pop:()->Unit = {
+                                if(routes.isNotEmpty()) routes = routes.dropLast(1)
+                            }
+                            LaunchedEffect(openLift){if(openLift!=null)routes=emptyList()}
+                            val currentRoute = routes.lastOrNull().orEmpty()
+                            BackHandler(enabled=routes.isNotEmpty(),onBack=pop)
+                            CompositionLocalProvider(
+                                LocalCoach provides push,
+                                LocalPlate provides ::exercisePlateRes
+                            ){
+                                when{
+                                    currentRoute.isEmpty() -> saved.SaveableStateProvider("home"){ Home(t,openLift){openLift=null} }
+                                    currentRoute=="settings" -> CoachSettings(pop)
+                                    currentRoute=="plan" -> PlanGenerator(t,initialPlanId=null,onApplied=pop,back=pop)
+                                    currentRoute.startsWith("plan:") -> PlanGenerator(t,initialPlanId=currentRoute.removePrefix("plan:"),onApplied=pop,back=pop)
+                                    currentRoute=="ask" -> BookAsk(localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
+                                    currentRoute.startsWith("ask:") -> BookAsk(exerciseName=currentRoute.removePrefix("ask:"),localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
+                                    else -> Coach(t,t.exercises.getValue(currentRoute.substringBefore(':')),pop,
+                                        Observation.entries.find{it.name==currentRoute.substringAfter(':',"")},
+                                        currentRoute.substringAfter(":step:","").toIntOrNull())
                                 }
                             }
-                            lifecycle.addObserver(observer)
-                            onDispose{lifecycle.removeObserver(observer)}
+                        }else if(data?.isFailure==true){
+                            android.util.Log.e("Training","Open failed",data?.exceptionOrNull())
+                            Stamp("未能打开训练记录 · 重试",true){retry++}
+                        }else if(!showSplash){
+                            ZaneDumbbellGlyph(Modifier.size(width = 36.dp, height = 40.dp))
                         }
-                        var routes by rememberSaveable { mutableStateOf(listOf<String>()) }
-                        val saved=rememberSaveableStateHolder()
-                        val push:(String)->Unit = { next ->
-                            if(next.isNotEmpty() && routes.lastOrNull()!=next) routes = routes + next
-                        }
-                        val pop:()->Unit = {
-                            if(routes.isNotEmpty()) routes = routes.dropLast(1)
-                        }
-                        LaunchedEffect(openLift){if(openLift!=null)routes=emptyList()}
-                        val currentRoute = routes.lastOrNull().orEmpty()
-                        BackHandler(enabled=routes.isNotEmpty(),onBack=pop)
-                        CompositionLocalProvider(
-                            LocalCoach provides push,
-                            LocalPlate provides ::exercisePlateRes
-                        ){
-                            when{
-                                currentRoute.isEmpty() -> saved.SaveableStateProvider("home"){ Home(t,openLift){openLift=null} }
-                                currentRoute=="settings" -> CoachSettings(pop)
-                                currentRoute=="plan" -> PlanGenerator(t,initialPlanId=null,onApplied=pop,back=pop)
-                                currentRoute.startsWith("plan:") -> PlanGenerator(t,initialPlanId=currentRoute.removePrefix("plan:"),onApplied=pop,back=pop)
-                                currentRoute=="ask" -> BookAsk(localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
-                                currentRoute.startsWith("ask:") -> BookAsk(exerciseName=currentRoute.removePrefix("ask:"),localDigest={t.diary.value.localDigest28d(t.exercises)},back=pop)
-                                else -> Coach(t,t.exercises.getValue(currentRoute.substringBefore(':')),pop,
-                                    Observation.entries.find{it.name==currentRoute.substringAfter(':',"")},
-                                    currentRoute.substringAfter(":step:","").toIntOrNull())
-                            }
-                        }
-                    }else if(data?.isFailure==true){
-                        android.util.Log.e("Training","Open failed",data?.exceptionOrNull())
-                        Stamp("未能打开训练记录 · 重试",true){retry++}
-                    }else Text("Zane",style=Paper.display,color=Paper.ink)
+                    }
+                    if(showSplash){
+                        ZaneSplashOverlay(
+                            ready = t != null || data?.isFailure == true,
+                            onFinished = { showSplash = false }
+                        )
+                    }
                 }
             }
         }
