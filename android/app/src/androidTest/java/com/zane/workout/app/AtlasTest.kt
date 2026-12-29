@@ -128,7 +128,7 @@ class AtlasTest {
         compose.onNodeWithText("下一组立刻怎么调").assertDoesNotExist()
         compose.onNodeWithText("试了一组 · 有效（存为口令）").assertDoesNotExist()
         compose.onNodeWithText("我知道了 · 返回").performClick()
-        compose.onNodeWithText("返回").performClick()
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("收起").assertIsDisplayed()
         compose.onNodeWithText("高位下拉").assertIsDisplayed()
         compose.onNode(search).performTextReplacement("卧推时肩前侧锐痛伴弹响")

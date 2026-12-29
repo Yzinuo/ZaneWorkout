@@ -1,5 +1,14 @@
 package com.zane.workout.featureworkout
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
@@ -28,6 +38,16 @@ import androidx.compose.ui.unit.*
 import com.zane.workout.coredatabase.*
 import com.zane.workout.coredesignsystem.*
 import java.math.BigDecimal
+
+internal data class SetEditState(val activeSetIdx:Int=-1, val keyboardField:Int=-1){
+    fun onTapSlot(setIndex:Int, field:Int):SetEditState =
+        if(activeSetIdx==setIndex) copy(keyboardField=field)
+        else SetEditState(activeSetIdx=setIndex, keyboardField=-1)
+    fun onTapBadge(setIndex:Int):SetEditState =
+        if(activeSetIdx==setIndex) SetEditState()
+        else SetEditState(activeSetIdx=setIndex, keyboardField=-1)
+    fun onSetChecked():SetEditState = SetEditState()
+}
 
 @Composable internal fun LiftFocus(
     e:Exercise,
@@ -60,13 +80,17 @@ import java.math.BigDecimal
 ){
     var message by remember(lift.id,lift.fig){mutableStateOf("")}
     var menuOpen by remember{mutableStateOf(false)}
-    var activeSetIdx by remember(lift.id){mutableIntStateOf(-1)}
-    var activeField by remember(lift.id){mutableIntStateOf(-1)}
+    var editState by remember(lift.id){mutableStateOf(SetEditState())}
     val coach=LocalCoach.current
     val haptic=LocalHapticFeedback.current
     val focus=LocalFocusManager.current
     val allDone=lift.allDone
     val workingTotal=lift.workingTotal
+    val liftProgress by animateFloatAsState(
+        targetValue=if(workingTotal>0) (lift.completed.toFloat()/workingTotal).coerceIn(0f,1f) else 0f,
+        animationSpec=spring(dampingRatio=0.86f,stiffness=380f),
+        label="lift_progress"
+    )
     val firstPendingIdx=lift.sets.indexOfFirst{!it.done}
     val stepDelta=remember(e.equipment){
         when(e.equipment){
@@ -102,20 +126,14 @@ import java.math.BigDecimal
     val timerText="${(displaySec/60).toString().padStart(2,'0')}:${(displaySec%60).toString().padStart(2,'0')}"
 
     Column(Modifier.fillMaxSize().background(Paper.canvas).imePadding()){
-        // Top minimal header
+        // Top minimal header (timer always anchored top-right)
         Row(
             Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),
             verticalAlignment=Alignment.CenterVertically
         ){
-            CircleIconButton("返回",containerColor=Paper.elevated,onClick=onBack){
-                Canvas(Modifier.size(16.dp)){
-                    val sw=2.dp.toPx()
-                    drawLine(Paper.ink,Offset(size.width*.65f,size.height*.18f),Offset(size.width*.28f,center.y),sw,StrokeCap.Round)
-                    drawLine(Paper.ink,Offset(size.width*.28f,center.y),Offset(size.width*.65f,size.height*.82f),sw,StrokeCap.Round)
-                }
-            }
+            BackButton(onClick=onBack)
             Column(
-                Modifier.weight(1f).padding(horizontal=6.dp),
+                Modifier.weight(1f).padding(horizontal=8.dp),
                 horizontalAlignment=Alignment.CenterHorizontally
             ){
                 Text(
@@ -149,6 +167,25 @@ import java.math.BigDecimal
                         color=if(reached) Paper.brass else Paper.positive
                     )
                 }
+            } else if(!allDone){
+                Row(
+                    Modifier.height(38.dp)
+                        .clip(Paper.pill)
+                        .background(Paper.inset)
+                        .clickable(onClick=onResetRest)
+                        .semantics{contentDescription="开始组间休息计时"}
+                        .padding(horizontal=10.dp),
+                    verticalAlignment=Alignment.CenterVertically
+                ){
+                    Canvas(Modifier.size(13.dp)){
+                        val sw=1.5.dp.toPx()
+                        drawCircle(Paper.muted,size.width*.38f,center=Offset(center.x,center.y+1.dp.toPx()),style=Stroke(sw))
+                        drawLine(Paper.muted,Offset(center.x,center.y+1.dp.toPx()),Offset(center.x,center.y-2.5.dp.toPx()),sw,StrokeCap.Round)
+                        drawLine(Paper.muted,Offset(center.x-2.dp.toPx(),1.dp.toPx()),Offset(center.x+2.dp.toPx(),1.dp.toPx()),sw,StrokeCap.Round)
+                    }
+                    Spacer(Modifier.width(5.dp))
+                    Text("${restTargetSec}s",style=Paper.number.copy(fontSize=12.sp),color=Paper.muted)
+                }
             }
             Box{
                 CircleIconButton("更多操作",containerColor=Paper.inset,onClick={menuOpen=true}){
@@ -158,10 +195,6 @@ import java.math.BigDecimal
                     }
                 }
                 DropdownMenu(expanded=menuOpen,onDismissRequest={menuOpen=false},containerColor=Paper.elevated){
-                    DropdownMenuItem(
-                        text={Text("加一组热身",style=Paper.label,color=Paper.ink)},
-                        onClick={menuOpen=false;change{it.insertWarmup()}}
-                    )
                     DropdownMenuItem(
                         text={Text("替换动作",style=Paper.label,color=Paper.ink)},
                         onClick={menuOpen=false;replace()}
@@ -198,7 +231,7 @@ import java.math.BigDecimal
                 .padding(horizontal=Paper.gutter,vertical=8.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)
         ){
-            // Quick subtle action pills
+            // Exercise-scoped quick links (+ active rest alert opt-in when resting)
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement=Arrangement.spacedBy(8.dp),
@@ -208,13 +241,10 @@ import java.math.BigDecimal
                 AiBadge("AI 纠偏",outlined=true){coach(e.fig)}
                 if(restRunning){
                     Chip("结束休息",textColor=Paper.muted,onClick=onStopRest)
-                } else if(!finished){
-                    Chip("开始休息",textColor=Paper.muted,onClick=onResetRest)
                 }
                 if(enableAlerts!=null && restRunning){
                     Chip("开启休息通知",textColor=Paper.positive,onClick=enableAlerts)
                 }
-                Chip("＋ 热身",textColor=Paper.brass){change{it.insertWarmup()}}
             }
 
             // AI plan recommendation banner (if applied from AI plan)
@@ -264,6 +294,16 @@ import java.math.BigDecimal
 
             // Pure-white multi-set floating card
             StudioCard(modifier=Modifier.fillMaxWidth(), contentPadding=PaddingValues(horizontal=12.dp,vertical=14.dp)){
+                Box(
+                    Modifier.fillMaxWidth().padding(horizontal=4.dp).padding(bottom=12.dp)
+                        .height(4.dp).clip(Paper.pill).background(Paper.inset)
+                ){
+                    Box(
+                        Modifier.fillMaxWidth(liftProgress).fillMaxHeight()
+                            .clip(Paper.pill)
+                            .background(if(allDone) Paper.positive else Paper.chartLine)
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(bottom=8.dp,start=4.dp,end=4.dp),
                     verticalAlignment=Alignment.CenterVertically
@@ -271,9 +311,9 @@ import java.math.BigDecimal
                     Text("组",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.width(38.dp))
                     Text("上次",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.width(54.dp))
                     Text("kg",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.weight(1f))
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(16.dp))
                     Text("次",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.weight(0.84f))
-                    Text("完成",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.width(48.dp))
+                    Text("✓",style=Paper.eyebrow,color=Paper.tertiary,textAlign=TextAlign.Center,modifier=Modifier.width(48.dp))
                 }
 
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -284,19 +324,28 @@ import java.math.BigDecimal
                         val hint=hintForIndex(i)
                         val isPr=s.done && !s.warmup && prevWorking!=null && s.kg.toBigDecimal().compareTo(prevWorking.kg.toBigDecimal())==0 && s.reps.toInt()>prevWorking.reps.toInt()
                         val isCurrentSet=!allDone && i==firstPendingIdx
-                        val isRowActive=activeSetIdx==i
-                        val rowBg=when{
+                        val isRowActive=editState.activeSetIdx==i
+                        val isTyping=isRowActive && editState.keyboardField!=-1
+                        val targetBg=when{
                             s.done && s.warmup -> Paper.inset
                             s.done -> Paper.tint
+                            isRowActive -> Paper.canvas
                             isCurrentSet -> Paper.canvas.copy(alpha=0.65f)
                             else -> Color.Transparent
                         }
+                        val rowBg by animateColorAsState(targetBg, spring(stiffness=Spring.StiffnessMedium), label="row_bg_$i")
+                        val checkScale by animateFloatAsState(
+                            targetValue=if(s.done) 1.04f else 1f,
+                            animationSpec=spring(dampingRatio=0.45f,stiffness=520f),
+                            label="check_scale_$i"
+                        )
 
                         fun modify(f:(SetLine)->SetLine){
                             message=""
                             change{l->l.copy(sets=l.sets.mapIndexed{j,old->if(i==j)f(old) else old})}
                         }
                         fun stepKg(delta:BigDecimal){
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             modify { cur->
                                 val base=cur.kg.ifEmpty{hint.kg}.toBigDecimalOrNull() ?: BigDecimal.ZERO
                                 val next=(base+delta).max(BigDecimal.ZERO).stripTrailingZeros().toPlainString()
@@ -305,6 +354,7 @@ import java.math.BigDecimal
                             }
                         }
                         fun stepReps(delta:Int){
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             modify { cur->
                                 val rawBase=cur.reps.ifEmpty{hint.reps}.toIntOrNull()
                                 val next=if(rawBase==null && s.warmup)1
@@ -329,15 +379,8 @@ import java.math.BigDecimal
                                     Modifier.width(38.dp).heightIn(min=48.dp)
                                         .semantics{contentDescription="第${i+1}组设置"}
                                         .clickable{
-                                            if(isRowActive){
-                                                focus.clearFocus()
-                                                activeSetIdx=-1
-                                                activeField=-1
-                                            } else {
-                                                focus.clearFocus()
-                                                activeSetIdx=i
-                                                activeField=-1
-                                            }
+                                            focus.clearFocus()
+                                            editState=editState.onTapBadge(i)
                                         },
                                     contentAlignment=Alignment.Center
                                 ){
@@ -378,11 +421,11 @@ import java.math.BigDecimal
                                         overflow=TextOverflow.Clip
                                     )
                                 }
-                                if(isRowActive){
+                                if(isTyping){
                                     ActiveNumberBox(
                                         value=s.kg,hint=hint.kg,label="重量",index=i,weight=true,done=s.done,
-                                        warmup=s.warmup,autoFocus=activeField==0,
-                                        onFocus={activeField=0},onNext={activeField=1}
+                                        warmup=s.warmup,autoFocus=editState.keyboardField==0,
+                                        onFocus={editState=SetEditState(i,0)},onNext={editState=SetEditState(i,1)}
                                     ){v->
                                         modify{cur->
                                             val updated=cur.copy(kg=v)
@@ -392,8 +435,8 @@ import java.math.BigDecimal
                                     Text("×",style=Paper.micro,color=Paper.muted,modifier=Modifier.width(16.dp),textAlign=TextAlign.Center)
                                     ActiveNumberBox(
                                         value=s.reps,hint=hint.reps,label="次数",index=i,weight=false,done=s.done,
-                                        warmup=s.warmup,weightFrac=0.84f,autoFocus=activeField==1,
-                                        onFocus={activeField=1},onNext={focus.clearFocus();activeField=-1}
+                                        warmup=s.warmup,weightFrac=0.84f,autoFocus=editState.keyboardField==1,
+                                        onFocus={editState=SetEditState(i,1)},onNext={focus.clearFocus();editState=SetEditState(i,-1)}
                                     ){v->
                                         modify{cur->
                                             val updated=cur.copy(reps=v)
@@ -402,13 +445,20 @@ import java.math.BigDecimal
                                     }
                                 } else {
                                     LightNumberSlot(
-                                        value=s.kg,hint=hint.kg,label="重量",index=i,done=s.done,warmup=s.warmup
-                                    ){activeSetIdx=i;activeField=0}
+                                        value=s.kg,hint=hint.kg,label="重量",index=i,done=s.done,
+                                        warmup=s.warmup,selectedRow=isRowActive
+                                    ){
+                                        focus.clearFocus()
+                                        editState=editState.onTapSlot(i,0)
+                                    }
                                     Text("×",style=Paper.micro,color=Paper.muted,modifier=Modifier.width(16.dp),textAlign=TextAlign.Center)
                                     LightNumberSlot(
                                         value=s.reps,hint=hint.reps,label="次数",index=i,done=s.done,
-                                        warmup=s.warmup,weightFrac=0.84f
-                                    ){activeSetIdx=i;activeField=1}
+                                        warmup=s.warmup,weightFrac=0.84f,selectedRow=isRowActive
+                                    ){
+                                        focus.clearFocus()
+                                        editState=editState.onTapSlot(i,1)
+                                    }
                                 }
                                 Box(
                                     Modifier.width(48.dp).heightIn(min=48.dp)
@@ -421,13 +471,13 @@ import java.math.BigDecimal
                                             val next=s.toggle(hint)
                                             if(s==next){
                                                 message=if(s.reps.toIntOrNull()==0)"次数须大于 0" else "请填写重量和次数，自重可填 0"
-                                                activeSetIdx=i;activeField=0
+                                                editState=SetEditState(i,0)
                                             } else {
                                                 focus.clearFocus()
                                                 val checking=!s.done
                                                 modify{it.toggle(hint)}
                                                 if(checking){
-                                                    activeSetIdx=-1;activeField=-1
+                                                    editState=editState.onSetChecked()
                                                     if(!s.warmup) onSetChecked()
                                                 }
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -440,10 +490,16 @@ import java.math.BigDecimal
                                             Text("↑",style=Paper.caption.copy(fontSize=11.sp,fontWeight=FontWeight.Bold),
                                                 color=Paper.brass,modifier=Modifier.padding(end=1.dp))
                                         }
-                                        val fillCol=if(s.warmup) Paper.brass else Paper.positive
+                                        val fillCol by animateColorAsState(
+                                            targetValue=if(s.done) (if(s.warmup) Paper.brass else Paper.positive) else Color.Transparent,
+                                            animationSpec=spring(stiffness=Spring.StiffnessMedium),
+                                            label="check_fill_$i"
+                                        )
                                         Box(
-                                            Modifier.size(28.dp).clip(CircleShape)
-                                                .background(if(s.done) fillCol else Color.Transparent)
+                                            Modifier.size(28.dp)
+                                                .graphicsLayer{scaleX=checkScale;scaleY=checkScale}
+                                                .clip(CircleShape)
+                                                .background(fillCol)
                                                 .border(
                                                     width=if(s.done) 0.dp else 1.6.dp,
                                                     color=when{
@@ -466,68 +522,87 @@ import java.math.BigDecimal
                                     }
                                 }
                             }
-                            if(isRowActive){
+                            AnimatedVisibility(
+                                visible=isRowActive,
+                                enter=expandVertically(spring(dampingRatio=0.86f,stiffness=480f))+fadeIn(),
+                                exit=shrinkVertically(spring(stiffness=520f))+fadeOut()
+                            ){
+                                // Columns strictly align under 组 | 上次 | kg | × | 次 | ✓
                                 Row(
-                                    Modifier.fillMaxWidth().padding(top=4.dp,bottom=4.dp,start=2.dp,end=2.dp),
-                                    verticalAlignment=Alignment.CenterVertically,
-                                    horizontalArrangement=Arrangement.spacedBy(5.dp)
+                                    Modifier.fillMaxWidth().padding(top=4.dp,bottom=4.dp),
+                                    verticalAlignment=Alignment.CenterVertically
                                 ){
-                                    Box(
-                                        Modifier.size(width=36.dp,height=38.dp).clip(Paper.pill)
-                                            .semantics{contentDescription=if(s.warmup)"改为正式组" else "改为热身组"}
-                                            .background(if(s.warmup) Paper.brass else Paper.inset)
-                                            .clickable{modify{cur->cur.copy(warmup=!cur.warmup)}},
-                                        contentAlignment=Alignment.Center
-                                    ){
-                                        Text("W",style=Paper.micro.copy(fontWeight=FontWeight.SemiBold),
-                                            color=if(s.warmup) Color.White else Paper.ink)
-                                    }
-                                    Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                                        listOf("−$stepText" to {stepKg(stepDelta.negate())},"+$stepText" to {stepKg(stepDelta)}).forEach{(label,act)->
-                                            Box(
-                                                Modifier.weight(1f).height(38.dp).clip(Paper.pill)
-                                                    .background(Paper.inset).clickable(onClick=act),
-                                                contentAlignment=Alignment.Center
-                                            ){
-                                                Text(label,style=Paper.micro.copy(fontWeight=FontWeight.SemiBold),color=Paper.ink)
-                                            }
-                                        }
-                                    }
-                                    Row(Modifier.weight(0.84f),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                                        listOf("−1" to {stepReps(-1)},"+1" to {stepReps(1)}).forEach{(label,act)->
-                                            Box(
-                                                Modifier.weight(1f).height(38.dp).clip(Paper.pill)
-                                                    .background(Paper.inset).clickable(onClick=act),
-                                                contentAlignment=Alignment.Center
-                                            ){
-                                                Text(label,style=Paper.micro.copy(fontWeight=FontWeight.SemiBold),color=Paper.ink)
-                                            }
-                                        }
-                                    }
-                                    if(lift.sets.size>1){
+                                    Box(Modifier.width(38.dp),contentAlignment=Alignment.Center){
                                         Box(
-                                            Modifier.heightIn(min=48.dp).clip(Paper.pill)
-                                                .background(Paper.warnFill)
-                                                .clickable{activeSetIdx=-1;activeField=-1;removeSet(i)}
-                                                .padding(horizontal=9.dp),
+                                            Modifier.size(width=32.dp,height=34.dp).clip(Paper.pill)
+                                                .semantics{contentDescription=if(s.warmup)"改为正式组" else "改为热身组"}
+                                                .background(if(s.warmup) Paper.brass else Paper.inset)
+                                                .clickable{modify{cur->cur.copy(warmup=!cur.warmup)}},
                                             contentAlignment=Alignment.Center
                                         ){
-                                            Text("删",style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),color=Paper.warning)
+                                            Text("W",style=Paper.micro.copy(fontWeight=FontWeight.SemiBold),
+                                                color=if(s.warmup) Color.White else Paper.ink)
                                         }
                                     }
+                                    Box(Modifier.width(54.dp),contentAlignment=Alignment.Center){
+                                        if(lift.sets.size>1){
+                                            Box(
+                                                Modifier.height(34.dp).clip(Paper.pill)
+                                                    .background(Paper.warnFill)
+                                                    .clickable{editState=SetEditState();removeSet(i)}
+                                                    .padding(horizontal=10.dp),
+                                                contentAlignment=Alignment.Center
+                                            ){
+                                                Text("删",style=Paper.caption.copy(fontSize=12.sp,fontWeight=FontWeight.SemiBold),color=Paper.warning)
+                                            }
+                                        }
+                                    }
+                                    Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                        listOf("−$stepText" to {stepKg(stepDelta.negate())},"+$stepText" to {stepKg(stepDelta)}).forEach{(label,act)->
+                                            Box(
+                                                Modifier.weight(1f).height(34.dp).clip(Paper.pill)
+                                                    .background(Paper.elevated).clickable(onClick=act),
+                                                contentAlignment=Alignment.Center
+                                            ){
+                                                Text(label,style=Paper.micro.copy(fontWeight=FontWeight.SemiBold),color=Paper.ink,maxLines=1)
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.width(16.dp))
+                                    Row(Modifier.weight(0.84f),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                        listOf("−1" to {stepReps(-1)},"+1" to {stepReps(1)}).forEach{(label,act)->
+                                            Box(
+                                                Modifier.weight(1f).height(34.dp).clip(Paper.pill)
+                                                    .background(Paper.elevated).clickable(onClick=act),
+                                                contentAlignment=Alignment.Center
+                                            ){
+                                                Text(label,style=Paper.micro.copy(fontWeight=FontWeight.SemiBold),color=Paper.ink,maxLines=1)
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.width(44.dp))
                                 }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 if(!free || !allDone){
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-                        QuietAction("＋ 添加一组",color=Paper.ink,align=Alignment.Center){
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal=6.dp),
+                        verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.SpaceEvenly
+                    ){
+                        QuietAction("＋ 热身组",color=Paper.brass,align=Alignment.Center,modifier=Modifier.weight(1f)){
+                            change{it.insertWarmup()}
+                        }
+                        VerticalRule(16.dp)
+                        QuietAction("＋ 添加一组",color=Paper.ink,align=Alignment.Center,modifier=Modifier.weight(1f)){
                             change{it.copy(sets=it.sets+SetLine())}
                         }
                         if(free && !finished && lift.completed>0 && lift.trimEmptyTail().allDone){
-                            QuietAction("结束本动作",color=Paper.ink){
+                            VerticalRule(16.dp)
+                            QuietAction("结束本动作",color=Paper.ink,align=Alignment.Center,modifier=Modifier.weight(1f)){
                                 focus.clearFocus()
                                 change{it.trimEmptyTail()}
                             }
@@ -573,14 +648,12 @@ import java.math.BigDecimal
                         val next=s.toggle(hint)
                         if(s==next){
                             message=if(s.reps.toIntOrNull()==0)"次数须大于 0" else "请先填好重量和次数，自重可填 0"
-                            activeSetIdx=firstPendingIdx
-                            activeField=0
+                            editState=SetEditState(firstPendingIdx,0)
                         } else {
                             focus.clearFocus()
                             message=""
                             change{l->l.copy(sets=l.sets.mapIndexed{j,old->if(j==firstPendingIdx) next else old})}
-                            activeSetIdx=-1
-                            activeField=-1
+                            editState=editState.onSetChecked()
                             if(!s.warmup) onSetChecked()
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
@@ -607,6 +680,7 @@ import java.math.BigDecimal
     done:Boolean,
     warmup:Boolean=false,
     weightFrac:Float=1f,
+    selectedRow:Boolean=false,
     onTap:()->Unit
 ){
     val doneColor=if(warmup) Paper.brass else Paper.positive
@@ -619,7 +693,12 @@ import java.math.BigDecimal
         Box(
             Modifier.fillMaxWidth().height(42.dp)
                 .clip(Paper.corner)
-                .background(if(done) Color.Transparent else Paper.inset)
+                .background(if(selectedRow) Paper.elevated else if(done) Color.Transparent else Paper.inset)
+                .border(
+                    width=if(selectedRow) 1.dp else 0.dp,
+                    color=if(selectedRow) Paper.strong else Color.Transparent,
+                    shape=Paper.corner
+                )
                 .padding(horizontal=6.dp),
             contentAlignment=Alignment.Center
         ){

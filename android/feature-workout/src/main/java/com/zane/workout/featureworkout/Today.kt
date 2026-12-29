@@ -1,6 +1,17 @@
 package com.zane.workout.featureworkout
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -31,6 +42,9 @@ import java.time.LocalDate
 private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
     setToScale(0.78f, 0.75f, 0.72f, 1f)
 })
+
+internal fun allStretchesCompleted(matchIds:List<String>, doneIds:Set<String>):Boolean =
+    matchIds.isNotEmpty() && matchIds.all { it in doneIds }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun Sheet(close:()->Unit, content:@Composable ColumnScope.()->Unit){
@@ -112,6 +126,12 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
     val regions=remember(day){day.regionBreakdown(t.exercises)}
     val spotlightLiftId=if(allWorkoutDone)null else day.lifts.firstOrNull{it.workingTotal>0 && !it.allDone}?.id
     val progressRatio=if(totalSets>0)(day.count.toFloat()/totalSets).coerceIn(0f,1f) else 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue=progressRatio,
+        animationSpec=spring(dampingRatio=0.86f,stiffness=380f),
+        label="today_progress"
+    )
+    var stretchesExpandedAfterDone by rememberSaveable(d.date){mutableStateOf(false)}
 
     fun close(){modal="";target="";selected="";draft=null}
     fun editPlan(session:Session,today:Boolean){
@@ -175,23 +195,40 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
         } else null
     }
 
-    if(focusedLift!=null){
-        val fIdx=day.lifts.indexOfFirst{it.id==focusedLift.id}
-        val fe=t.exercises.getValue(focusedLift.fig)
-        val reference=d.last(focusedLift.fig)
-        val nextPending=day.lifts.firstOrNull{it.id!=focusedLift.id && it.workingTotal>0 && !it.allDone}
+    val allStretchesDone=allStretchesCompleted(matches.map{it.id},doneStretches)
+
+    AnimatedContent(
+        targetState=focusedLift!=null,
+        modifier=Modifier.fillMaxSize(),
+        transitionSpec={
+            if(targetState){
+                (slideInHorizontally(spring(dampingRatio=0.9f,stiffness=420f)){it/5}+fadeIn()) togetherWith
+                    (slideOutHorizontally(spring(dampingRatio=0.9f,stiffness=420f)){-it/6}+fadeOut())
+            } else {
+                (slideInHorizontally(spring(dampingRatio=0.9f,stiffness=420f)){-it/5}+fadeIn()) togetherWith
+                    (slideOutHorizontally(spring(dampingRatio=0.9f,stiffness=420f)){it/6}+fadeOut())
+            }
+        },
+        label="today_focus_switch"
+    ){ inFocus ->
+    val activeLift=if(inFocus) focusedLift else null
+    if(activeLift!=null){
+        val fIdx=day.lifts.indexOfFirst{it.id==activeLift.id}
+        val fe=t.exercises.getValue(activeLift.fig)
+        val reference=d.last(activeLift.fig)
+        val nextPending=day.lifts.firstOrNull{it.id!=activeLift.id && it.workingTotal>0 && !it.allDone}
         val nextPendingName=nextPending?.let{t.exercises[it.fig]?.zh}
         BackHandler{focusedLiftId=null}
         LiftFocus(
             e=fe,
-            lift=focusedLift,
+            lift=activeLift,
             note=d.notes[fe.fig],
             previous=reference,
             restElapsed=restElapsed,
             restTargetSec=restTargetSec,
             restRunning=restRunning,
             onCycleRestTarget=onCycleRestTarget,
-            onResetRest={onRestStart(focusedLift.id)},
+            onResetRest={onRestStart(activeLift.id)},
             onStopRest=onRestClear,
             enableAlerts=enableAlerts,
             free=day.free,
@@ -201,7 +238,7 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
             onBack={focus.clearFocus();focusedLiftId=null},
             change={transform->
                 val latest=t.diary.value.days[day.date]?:day
-                latest.lifts.find{it.id==focusedLift.id}?.let { old->
+                latest.lifts.find{it.id==activeLift.id}?.let { old->
                     val updated=transform(old)
                     val next=latest.change(updated)
                     if(updated.completed<old.completed)onRestClear()
@@ -210,29 +247,29 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                 }
             },
             view={focus.clearFocus();open(fe.fig,it)},
-            replace={target=focusedLift.id;modal="pick"},
+            replace={target=activeLift.id;modal="pick"},
             delete={check("移除「${fe.zh}」及其组记录？"){
                 val latest=t.diary.value.days[day.date]?:day
                 focusedLiftId=null
-                save(latest.copy(lifts=latest.lifts.filterNot{it.id==focusedLift.id}))
+                save(latest.copy(lifts=latest.lifts.filterNot{it.id==activeLift.id}))
             }},
             removeSet={sIdx->
                 val action={
                     val latest=t.diary.value.days[day.date]?:day
-                    latest.lifts.find{it.id==focusedLift.id}?.let{ cur->
+                    latest.lifts.find{it.id==activeLift.id}?.let{ cur->
                         if(cur.sets.size>1 && sIdx in cur.sets.indices)
                             t.edit(latest.change(cur.copy(sets=cur.sets.filterIndexed{i,_->i!=sIdx})))
                     }
                     Unit
                 }
-                if(focusedLift.sets.getOrNull(sIdx)!=null && focusedLift.sets[sIdx]!=SetLine())
+                if(activeLift.sets.getOrNull(sIdx)!=null && activeLift.sets[sIdx]!=SetLine())
                     check("删除第 ${sIdx+1} 组及其数值？",action) else action()
             },
             onMoveUp=if(fIdx>0) ({moveLift(fIdx,-1)}) else null,
             onMoveDown=if(fIdx in 0 until day.lifts.lastIndex) ({moveLift(fIdx,1)}) else null,
             onSetChecked={
                 val latest=t.diary.value.days[day.date]?:day
-                if(latest.finished)onRestClear() else onRestStart(focusedLift.id)
+                if(latest.finished)onRestClear() else onRestStart(activeLift.id)
             },
             nextPendingLiftId=nextPending?.id,
             nextPendingLiftName=nextPendingName,
@@ -302,7 +339,8 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                         if(!day.free){
                             Spacer(Modifier.height(10.dp))
                             Box(Modifier.fillMaxWidth().height(7.dp).clip(Paper.pill).background(Paper.inset)){
-                                Box(Modifier.fillMaxWidth(progressRatio).fillMaxHeight()
+                                Box(Modifier.fillMaxWidth(animatedProgress).fillMaxHeight()
+                                    .clip(Paper.pill)
                                     .background(if(allWorkoutDone) Paper.positive else Paper.chartLine))
                             }
                         }
@@ -396,32 +434,64 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                 item(key="ai_plan_card"){
                     StudioCard(
                         modifier=Modifier.fillMaxWidth(),
+                        containerColor=if(preferredPlan!=null) Paper.inset else Paper.elevated,
+                        elevation=if(preferredPlan!=null || Paper.dark) 0.dp else 10.dp,
+                        contentPadding=PaddingValues(horizontal=18.dp,vertical=16.dp),
                         onClick={coach("plan")}
                     ){
-                        Row(verticalAlignment=Alignment.CenterVertically){
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(Paper.chartLine))
-                            Spacer(Modifier.width(7.dp))
-                            Text("AI 定制计划",style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),color=Paper.positive)
-                            Spacer(Modifier.weight(1f))
-                            Text("智能配重",style=Paper.micro,color=Paper.tertiary)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(Paper.chartLine))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("AI 定制计划",style=Paper.subtitle,color=Paper.ink)
+                                }
+                                Text(
+                                    "增力 · 增肌 · 破瓶颈 · 智能配重",
+                                    style=Paper.caption,
+                                    color=Paper.muted
+                                )
+                            }
+                            Text("定制 ›",style=Paper.actionLabel.copy(fontSize=13.5.sp),color=Paper.positive)
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text("增力 · 增肌 · 破瓶颈",style=Paper.title.copy(fontSize=19.sp),color=Paper.ink)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "结合你的历史成绩与教材，搜索或定制超量恢复与周期突破计划，自动算出每组推荐重量。",
-                            style=Paper.caption.copy(fontSize=13.sp,lineHeight=19.sp),
-                            color=Paper.muted
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        PrimaryAction("定制 AI 计划",Modifier.fillMaxWidth()){coach("plan")}
                     }
                 }
-                item(key="other_plans_label"){
-                    SectionEyebrow("经典课表",modifier=Modifier.padding(top=6.dp))
-                }
                 val otherPlans=if(preferredPlan!=null)plans.filterNot{it.code==preferredPlan.code} else plans
-                items(otherPlans,key={it.code}){p->PlanRow(p,d){selected=p.code;modal="plans"}}
+                if(otherPlans.isNotEmpty()){
+                    item(key="other_plans_group"){
+                        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            SectionEyebrow("经典课表",modifier=Modifier.padding(top=6.dp))
+                            StudioCard(
+                                modifier=Modifier.fillMaxWidth(),
+                                contentPadding=PaddingValues(horizontal=16.dp,vertical=4.dp)
+                            ){
+                                otherPlans.forEachIndexed{idx,p->
+                                    if(idx>0) Rule()
+                                    val next=d.next(p)
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable{selected=p.code;modal="plans"}.padding(vertical=12.dp),
+                                        verticalAlignment=Alignment.CenterVertically
+                                    ){
+                                        Box(
+                                            Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Paper.canvas),
+                                            contentAlignment=Alignment.Center
+                                        ){
+                                            Row{
+                                                Text("${p.days.size}",style=Paper.number.copy(fontSize=16.sp,fontWeight=FontWeight.SemiBold),color=Paper.ink,modifier=Modifier.alignByBaseline())
+                                                Text("天",style=Paper.caption.copy(fontSize=10.sp),color=Paper.muted,modifier=Modifier.alignByBaseline())
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f).padding(horizontal=12.dp)){
+                                            Text(p.name,style=Paper.subtitle.copy(fontSize=15.sp))
+                                            Text("下一练 D${next+1} · "+p.days[next].title,style=Paper.caption,color=Paper.muted,modifier=Modifier.padding(top=2.dp))
+                                        }
+                                        Text("›",style=Paper.title,color=Paper.tick)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if(day.lifts.isNotEmpty()){
@@ -448,10 +518,18 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
 
                 StudioCard(
                     modifier=Modifier.fillMaxWidth(),
-                    contentPadding=PaddingValues(14.dp),
+                    contentPadding=PaddingValues(start=if(isSpotlight && day.count>0) 10.dp else 14.dp,end=14.dp,top=14.dp,bottom=14.dp),
                     onClick={focus.clearFocus();focusedLiftId=lift.id}
                 ){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        if(isSpotlight && day.count>0){
+                            Box(
+                                Modifier.width(3.5.dp).height(46.dp)
+                                    .clip(Paper.pill)
+                                    .background(Paper.chartLine)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Box(
                             Modifier.size(54.dp)
                                 .clip(RoundedCornerShape(14.dp))
@@ -476,25 +554,13 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Row(verticalAlignment=Alignment.CenterVertically){
-                                Text(
-                                    e.zh,
-                                    style=Paper.title.copy(fontSize=17.sp,lineHeight=21.sp),
-                                    color=if(allDone) Paper.muted else Paper.ink,
-                                    maxLines=1,
-                                    overflow=TextOverflow.Ellipsis,
-                                    modifier=Modifier.weight(1f,false)
-                                )
-                                if(isSpotlight && day.count>0){
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "当前",
-                                        style=Paper.caption.copy(fontSize=11.sp,fontWeight=FontWeight.SemiBold),
-                                        color=Paper.muted,
-                                        modifier=Modifier.clip(Paper.pill).background(Paper.inset).padding(horizontal=7.dp,vertical=2.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                e.zh,
+                                style=Paper.title.copy(fontSize=17.sp,lineHeight=21.sp),
+                                color=if(allDone) Paper.muted else Paper.ink,
+                                maxLines=1,
+                                overflow=TextOverflow.Ellipsis
+                            )
                             Text(
                                 statHint,
                                 style=Paper.caption.copy(fontSize=12.5.sp),
@@ -558,61 +624,108 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
                     }
                 }
                 if(matches.isNotEmpty() && (!day.free || day.finished)){
-                    item(key="stretch_eyebrow"){
-                        SectionEyebrow(
-                            "今日拉伸",
-                            "${doneStretches.count{id->matches.any{it.id==id}}} / ${matches.size}",
-                            modifier=Modifier.padding(top=10.dp)
-                        )
-                    }
-                    items(matches,key={it.id}){s->
-                        val isDone=s.id in doneStretches
-                        StudioCard(
-                            modifier=Modifier.fillMaxWidth(),
-                            containerColor=if(isDone) Paper.tint else Paper.elevated,
-                            contentPadding=PaddingValues(start=16.dp,end=8.dp,top=10.dp,bottom=10.dp),
-                            elevation=if(isDone || Paper.dark) 0.dp else 8.dp,
-                            onClick={selected=s.id;modal="stretch"}
-                        ){
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                Column(Modifier.weight(1f)){
-                                    Text(s.title,style=Paper.subtitle,color=if(isDone) Paper.muted else Paper.ink)
-                                    Text(
-                                        s.group,
-                                        style=Paper.caption.copy(fontSize=12.5.sp),
-                                        color=Paper.positive,
-                                        modifier=Modifier.padding(top=2.dp)
-                                    )
-                                }
-                                Box(
-                                    Modifier.clip(Paper.pill).background(if(isDone) Paper.elevated.copy(alpha=0.7f) else Paper.inset)
-                                        .padding(horizontal=10.dp,vertical=4.dp)
+                    item(key="stretch_section"){
+                        Column(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(top=10.dp)){
+                            SectionEyebrow(
+                                "今日拉伸",
+                                "${doneStretches.count{id->matches.any{it.id==id}}} / ${matches.size}"
+                            )
+                            AnimatedVisibility(
+                                visible=allStretchesDone,
+                                enter=expandVertically()+fadeIn(),
+                                exit=shrinkVertically()+fadeOut()
+                            ){
+                                StudioCard(
+                                    modifier=Modifier.fillMaxWidth(),
+                                    containerColor=Paper.tint,
+                                    contentPadding=PaddingValues(horizontal=16.dp,vertical=13.dp),
+                                    elevation=0.dp,
+                                    onClick={stretchesExpandedAfterDone=!stretchesExpandedAfterDone}
                                 ){
-                                    Text(s.dose,style=Paper.number.copy(fontSize=12.sp),color=Paper.muted)
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                Box(
-                                    Modifier.size(48.dp).clickable{
-                                        t.toggleStretch(day.date,s.id)
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }.semantics{contentDescription=s.title+"完成";role=Role.Checkbox},
-                                    contentAlignment=Alignment.Center
-                                ){
-                                    Box(
-                                        Modifier.size(26.dp).clip(CircleShape)
-                                            .background(if(isDone) Paper.positive else Color.Transparent)
-                                            .border(
-                                                width=if(isDone) 0.dp else 1.5.dp,
-                                                color=if(isDone) Color.Transparent else Paper.strong,
-                                                shape=CircleShape
-                                            ),
-                                        contentAlignment=Alignment.Center
-                                    ){
-                                        if(isDone){
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                        Box(
+                                            Modifier.size(26.dp).clip(CircleShape).background(Paper.positive),
+                                            contentAlignment=Alignment.Center
+                                        ){
                                             Canvas(Modifier.size(12.dp)){
-                                                val sw=2.dp.toPx()
+                                                val sw=2.1.dp.toPx()
                                                 drawLine(Color.White,Offset(size.width*.14f,size.height*.52f),Offset(size.width*.42f,size.height*.8f),sw,StrokeCap.Round)
                                                 drawLine(Color.White,Offset(size.width*.42f,size.height*.8f),Offset(size.width*.88f,size.height*.22f),sw,StrokeCap.Round)
+                                            }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            if(allWorkoutDone)"今日训练与拉伸已全部完成" else "今日拉伸已全部完成",
+                                            style=Paper.subtitle.copy(fontSize=14.5.sp),
+                                            color=Paper.positive,
+                                            modifier=Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            if(stretchesExpandedAfterDone)"收起 ▴" else "查看 ▾",
+                                            style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),
+                                            color=Paper.positive
+                                        )
+                                    }
+                                }
+                            }
+                            if(!allStretchesDone || stretchesExpandedAfterDone){
+                                // Soft inset grouped list clearly subordinates stretches under main lifts
+                                StudioCard(
+                                    modifier=Modifier.fillMaxWidth(),
+                                    containerColor=Paper.inset,
+                                    contentPadding=PaddingValues(start=16.dp,end=8.dp,top=4.dp,bottom=4.dp),
+                                    elevation=0.dp
+                                ){
+                                    matches.forEachIndexed{idx,s->
+                                        if(idx>0) Rule()
+                                        val isDone=s.id in doneStretches
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .clickable{selected=s.id;modal="stretch"}
+                                                .padding(vertical=6.dp),
+                                            verticalAlignment=Alignment.CenterVertically
+                                        ){
+                                            Column(Modifier.weight(1f)){
+                                                Text(s.title,style=Paper.subtitle.copy(fontSize=15.sp),color=if(isDone) Paper.muted else Paper.ink)
+                                                Text(
+                                                    s.group,
+                                                    style=Paper.caption.copy(fontSize=12.sp),
+                                                    color=Paper.positive,
+                                                    modifier=Modifier.padding(top=2.dp)
+                                                )
+                                            }
+                                            Box(
+                                                Modifier.clip(Paper.pill).background(Paper.elevated.copy(alpha=0.8f))
+                                                    .padding(horizontal=9.dp,vertical=4.dp)
+                                            ){
+                                                Text(s.dose,style=Paper.number.copy(fontSize=12.sp),color=Paper.muted)
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            Box(
+                                                Modifier.size(48.dp).clickable{
+                                                    t.toggleStretch(day.date,s.id)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                }.semantics{contentDescription=s.title+"完成";role=Role.Checkbox},
+                                                contentAlignment=Alignment.Center
+                                            ){
+                                                Box(
+                                                    Modifier.size(26.dp).clip(CircleShape)
+                                                        .background(if(isDone) Paper.positive else Color.Transparent)
+                                                        .border(
+                                                            width=if(isDone) 0.dp else 1.5.dp,
+                                                            color=if(isDone) Color.Transparent else Paper.strong,
+                                                            shape=CircleShape
+                                                        ),
+                                                    contentAlignment=Alignment.Center
+                                                ){
+                                                    if(isDone){
+                                                        Canvas(Modifier.size(12.dp)){
+                                                            val sw=2.dp.toPx()
+                                                            drawLine(Color.White,Offset(size.width*.14f,size.height*.52f),Offset(size.width*.42f,size.height*.8f),sw,StrokeCap.Round)
+                                                            drawLine(Color.White,Offset(size.width*.42f,size.height*.8f),Offset(size.width*.88f,size.height*.22f),sw,StrokeCap.Round)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -628,6 +741,7 @@ private val ThumbDarkFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp)
             .background(Brush.verticalGradient(listOf(Color.Transparent,Paper.canvas))))
         }
+    }
     }
 
     when(modal){

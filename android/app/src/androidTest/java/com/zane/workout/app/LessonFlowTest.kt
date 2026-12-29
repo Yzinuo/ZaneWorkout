@@ -43,7 +43,7 @@ class LessonFlowTest {
         compose.onNodeWithText("参与对照 ›").assertDoesNotExist()
         click("手腕后折")
         click("带入纠偏 ›")
-        compose.waitUntil(15000){compose.onAllNodesWithText("02 / 02 · 补充感受").fetchSemanticsNodes().isNotEmpty()}
+        compose.waitUntil(15000){compose.onAllNodesWithText("补充感受").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("仅查本机教材").performClick()
         compose.waitUntil(15000){compose.onAllNodesWithText("先回架，杠放回掌根，拇指绕杆握紧").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("先回架，杠放回掌根，拇指绕杆握紧").assertIsDisplayed()
@@ -67,12 +67,12 @@ class LessonFlowTest {
         compose.onNodeWithText("什么时候增加难度？").performScrollTo().performClick()
         compose.onNodeWithText("PDF 页 516",substring=true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("什么时候增加难度？").performScrollTo().performClick()
-        compose.onNodeWithText("看发力位").performScrollTo().performClick()
+        compose.onNodeWithText("把两侧大臂向胸前合拢",substring=true).performScrollTo().performClick()
         waitText("回解剖")
         compose.onNodeWithText("有").performScrollTo().performClick()
         compose.onNodeWithText("带着这次观察去纠偏 ›").performScrollTo().performClick()
-        waitText("02 / 02 · 补充感受")
-        compose.onNodeWithText("DeepSeek 联网检索权威解剖资料").performScrollTo().assertIsDisplayed()
+        waitText("补充感受")
+        compose.onNodeWithText("联网检索").performScrollTo().assertIsDisplayed()
         // Opt in only on an isolated emulator with adb reverse and a server-side model key.
         if(InstrumentationRegistry.getArguments().getString("liveCoach")=="yes"){
             val ctx=compose.activity

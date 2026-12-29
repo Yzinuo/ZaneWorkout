@@ -1,6 +1,13 @@
 package com.zane.workout.coredesignsystem
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +17,9 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
@@ -225,12 +235,89 @@ val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
     onClick:(()->Unit)?=null,
     content:@Composable ColumnScope.()->Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if(onClick != null && pressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessHigh),
+        label = "card_press"
+    )
     val base = modifier
+        .graphicsLayer { scaleX = scale; scaleY = scale }
         .shadow(elevation=elevation, shape=shape, ambientColor=Paper.shadow, spotColor=Paper.shadow)
         .clip(shape)
         .background(containerColor)
-    val interactive = if(onClick!=null) base.clickable(onClick=onClick) else base
+    val interactive = if(onClick!=null) {
+        base.clickable(interactionSource=interaction, indication=LocalIndication.current, onClick=onClick)
+    } else base
     Column(interactive.padding(contentPadding), content=content)
+}
+
+@Composable fun BackButton(
+    onClick:()->Unit,
+    modifier:Modifier=Modifier,
+    contentDescription:String="返回",
+    containerColor:Color=Paper.elevated
+) {
+    CircleIconButton(
+        contentDescription=contentDescription,
+        modifier=modifier,
+        containerColor=containerColor,
+        onClick=onClick
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            val sw = 2.dp.toPx()
+            drawLine(Paper.ink, Offset(size.width * .65f, size.height * .18f), Offset(size.width * .28f, center.y), sw, StrokeCap.Round)
+            drawLine(Paper.ink, Offset(size.width * .28f, center.y), Offset(size.width * .65f, size.height * .82f), sw, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable fun CompactToggle(
+    checked:Boolean,
+    onCheckedChange:(Boolean)->Unit,
+    modifier:Modifier=Modifier,
+    enabled:Boolean=true,
+    contentDescription:String=""
+) {
+    val trackColor by animateColorAsState(
+        targetValue = if(checked) Paper.positive else Paper.strong,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "toggle_track"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if(checked) 18.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 560f),
+        label = "toggle_thumb"
+    )
+    Box(
+        modifier
+            .heightIn(min=40.dp)
+            .clip(Paper.pill)
+            .clickable(enabled=enabled) { onCheckedChange(!checked) }
+            .then(
+                if(contentDescription.isNotEmpty()) Modifier.semantics {
+                    this.contentDescription = contentDescription
+                    role = Role.Switch
+                } else Modifier
+            ),
+        contentAlignment=Alignment.Center
+    ) {
+        Box(
+            Modifier.size(width=44.dp, height=26.dp)
+                .clip(Paper.pill)
+                .background(trackColor)
+                .padding(3.dp)
+        ) {
+            Box(
+                Modifier.offset(x=thumbOffset)
+                    .size(20.dp)
+                    .shadow(if(Paper.dark) 0.dp else 3.dp, CircleShape, ambientColor=Paper.shadow, spotColor=Paper.shadow)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        }
+    }
 }
 
 @Composable fun CircleIconButton(
@@ -242,10 +329,18 @@ val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
     onClick:()->Unit,
     content:@Composable BoxScope.()->Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if(pressed && enabled) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessHigh),
+        label = "circle_press"
+    )
     Box(
         modifier.sizeIn(minWidth=48.dp, minHeight=48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(Paper.pill)
-            .clickable(enabled=enabled, onClick=onClick)
+            .clickable(enabled=enabled, interactionSource=interaction, indication=LocalIndication.current, onClick=onClick)
             .semantics{ this.contentDescription = contentDescription },
         contentAlignment=Alignment.Center
     ) {
@@ -272,42 +367,122 @@ val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
     modifier:Modifier=Modifier,
     compact:Boolean=false
 ) {
+    if(options.isEmpty()) return
+    val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
     val trackHeight = if(compact) 36.dp else 44.dp
-    Row(
-        modifier.clip(Paper.pill)
-            .background(Paper.inset)
-            .padding(4.dp),
-        verticalAlignment=Alignment.CenterVertically
-    ) {
-        options.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            val itemModifier = if(compact) Modifier else Modifier.weight(1f)
+    val innerHeight = trackHeight - 8.dp
+    if(!compact) {
+        BoxWithConstraints(
+            modifier.height(trackHeight)
+                .clip(Paper.pill)
+                .background(Paper.inset)
+                .padding(4.dp)
+        ) {
+            val slotWidth = maxWidth / options.size
+            val thumbOffset by animateDpAsState(
+                targetValue = slotWidth * safeIndex,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
+                label = "seg_thumb"
+            )
             Box(
-                itemModifier
-                    .height(trackHeight - 8.dp)
-                    .then(
-                        if(selected) Modifier.shadow(
+                Modifier.offset(x=thumbOffset)
+                    .width(slotWidth)
+                    .height(innerHeight)
+                    .shadow(
+                        elevation=if(Paper.dark) 0.dp else 6.dp,
+                        shape=Paper.pill,
+                        ambientColor=Paper.shadow,
+                        spotColor=Paper.shadow
+                    )
+                    .clip(Paper.pill)
+                    .background(Paper.elevated)
+            )
+            Row(Modifier.fillMaxSize(), verticalAlignment=Alignment.CenterVertically) {
+                options.forEachIndexed { idx, label ->
+                    val selected = idx == safeIndex
+                    Box(
+                        Modifier.weight(1f)
+                            .fillMaxHeight()
+                            .clip(Paper.pill)
+                            .clickable { onSelect(idx) }
+                            .padding(horizontal=8.dp),
+                        contentAlignment=Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style=Paper.caption.copy(
+                                fontSize=13.5.sp,
+                                fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color=if(selected) Paper.ink else Paper.muted,
+                            maxLines=1
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        val density = LocalDensity.current
+        val bounds = remember(options) { mutableStateMapOf<Int, Pair<Dp, Dp>>() }
+        val activeBounds = bounds[safeIndex]
+        val thumbOffset by animateDpAsState(
+            targetValue = activeBounds?.first ?: 0.dp,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
+            label = "seg_compact_x"
+        )
+        val thumbWidth by animateDpAsState(
+            targetValue = activeBounds?.second ?: 0.dp,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
+            label = "seg_compact_w"
+        )
+        Box(
+            modifier.height(trackHeight)
+                .clip(Paper.pill)
+                .background(Paper.inset)
+                .padding(4.dp)
+        ) {
+            if(activeBounds != null && thumbWidth > 0.dp) {
+                Box(
+                    Modifier.offset(x=thumbOffset)
+                        .width(thumbWidth)
+                        .height(innerHeight)
+                        .shadow(
                             elevation=if(Paper.dark) 0.dp else 6.dp,
                             shape=Paper.pill,
                             ambientColor=Paper.shadow,
                             spotColor=Paper.shadow
-                        ) else Modifier
-                    )
-                    .clip(Paper.pill)
-                    .background(if(selected) Paper.elevated else Color.Transparent)
-                    .clickable { onSelect(idx) }
-                    .padding(horizontal=if(compact) 14.dp else 10.dp),
-                contentAlignment=Alignment.Center
-            ) {
-                Text(
-                    label,
-                    style=Paper.caption.copy(
-                        fontSize=if(compact) 12.5.sp else 13.5.sp,
-                        fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal
-                    ),
-                    color=if(selected) Paper.ink else Paper.muted,
-                    maxLines=1
+                        )
+                        .clip(Paper.pill)
+                        .background(Paper.elevated)
                 )
+            }
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                options.forEachIndexed { idx, label ->
+                    val selected = idx == safeIndex
+                    Box(
+                        Modifier.height(innerHeight)
+                            .onGloballyPositioned { coords ->
+                                with(density) {
+                                    bounds[idx] = coords.positionInParent().x.toDp() to coords.size.width.toDp()
+                                }
+                            }
+                            .clip(Paper.pill)
+                            .background(if(selected && activeBounds == null) Paper.elevated else Color.Transparent)
+                            .clickable { onSelect(idx) }
+                            .padding(horizontal=14.dp),
+                        contentAlignment=Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style=Paper.caption.copy(
+                                fontSize=12.5.sp,
+                                fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color=if(selected) Paper.ink else Paper.muted,
+                            maxLines=1
+                        )
+                    }
+                }
             }
         }
     }
@@ -343,10 +518,18 @@ val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
     enabled:Boolean=true,
     onClick:()->Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if(pressed && enabled) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessHigh),
+        label = "primary_press"
+    )
     val bg = if(ink) Paper.ink else Paper.action
     val fg = Paper.onAction
     Box(
         modifier.heightIn(min=52.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .then(
                 if(enabled && !Paper.dark) Modifier.shadow(
                     elevation=8.dp,
@@ -357,7 +540,7 @@ val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
             )
             .clip(Paper.pill)
             .background(if(enabled) bg else Paper.inset)
-            .clickable(enabled=enabled, onClick=onClick)
+            .clickable(enabled=enabled, interactionSource=interaction, indication=LocalIndication.current, onClick=onClick)
             .padding(horizontal=22.dp, vertical=14.dp),
         contentAlignment=Alignment.Center
     ) {
@@ -375,9 +558,21 @@ val LocalPlate = staticCompositionLocalOf<(String) -> Int> { { 0 } }
     visualHeight:Dp?=null,
     onClick:()->Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if(pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessHigh),
+        label = "outline_press"
+    )
     val selectedFg = if(activeColor==Paper.action) Paper.onAction else Color(0xFFFFFFFF)
     val boxHeight = visualHeight ?: if(fillWidth) 44.dp else 36.dp
-    Box(modifier.heightIn(min=48.dp).clickable(onClick=onClick), contentAlignment=Alignment.Center) {
+    Box(
+        modifier.heightIn(min=48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(interactionSource=interaction, indication=LocalIndication.current, onClick=onClick),
+        contentAlignment=Alignment.Center
+    ) {
         Box(
             (if(fillWidth) Modifier.fillMaxWidth().height(boxHeight) else Modifier.widthIn(min=minWidth).height(boxHeight))
                 .clip(Paper.pill)

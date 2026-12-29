@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +19,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,9 +34,93 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+internal data class TrendHeadline(
+    val caption:String,
+    val valueText:String,
+    val curveHint:String="",
+    val isScrubbing:Boolean=false
+)
+
+internal object TrendScrubber {
+    fun indexForFraction(fraction:Float, count:Int):Int? {
+        if(count<=0) return null
+        if(count==1) return 0
+        return (fraction.coerceIn(0f,1f)*(count-1)).roundToInt().coerceIn(0,count-1)
+    }
+
+    private fun fmtFloat(value:Float, decimals:Int):String {
+        val raw=if(decimals<=0) value.roundToInt().toString()
+            else String.format(Locale.US,"%.${decimals}f",value)
+        return if(decimals>0) raw.trimEnd('0').trimEnd('.') else raw
+    }
+
+    fun headlineForVolume(
+        periodLabel:String,
+        totalKgText:String,
+        points:List<Pair<String,Float>>,
+        scrubIndex:Int?
+    ):TrendHeadline {
+        val pt=scrubIndex?.let{points.getOrNull(it)}
+        return if(pt!=null) TrendHeadline(
+            caption="${pt.first} · 单次容量",
+            valueText=fmtFloat(pt.second,1),
+            curveHint="单次容量走势",
+            isScrubbing=true
+        ) else TrendHeadline(
+            caption=periodLabel,
+            valueText=totalKgText,
+            curveHint="单次容量走势",
+            isScrubbing=false
+        )
+    }
+
+    fun headlineForSets(
+        periodLabel:String,
+        totalSetsText:String,
+        points:List<Pair<String,Float>>,
+        scrubIndex:Int?
+    ):TrendHeadline {
+        val pt=scrubIndex?.let{points.getOrNull(it)}
+        return if(pt!=null) TrendHeadline(
+            caption="${pt.first} · 单次组数",
+            valueText=pt.second.roundToInt().toString(),
+            curveHint="单次组数走势",
+            isScrubbing=true
+        ) else TrendHeadline(
+            caption=periodLabel,
+            valueText=totalSetsText,
+            curveHint="单次组数走势",
+            isScrubbing=false
+        )
+    }
+
+    fun headlineForExercise(
+        exerciseName:String,
+        use1Rm:Boolean,
+        defaultValue:String,
+        points:List<Pair<String,Float>>,
+        scrubIndex:Int?
+    ):TrendHeadline {
+        val metric=if(use1Rm)"估算 1RM" else "最佳次数"
+        val pt=scrubIndex?.let{points.getOrNull(it)}
+        return if(pt!=null) TrendHeadline(
+            caption="${pt.first} · $metric",
+            valueText=if(use1Rm) String.format(Locale.US,"%.1f",pt.second) else pt.second.roundToInt().toString(),
+            curveHint="",
+            isScrubbing=true
+        ) else TrendHeadline(
+            caption="$exerciseName · $metric",
+            valueText=defaultValue,
+            curveHint="",
+            isScrubbing=false
+        )
+    }
+}
 
 @Composable fun Profile(
     t:Training,
@@ -118,13 +208,7 @@ import kotlin.math.PI
                 Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),
                 verticalAlignment=Alignment.CenterVertically
             ){
-                CircleIconButton("返回",containerColor=Paper.elevated,onClick={showSettings=false}){
-                    Canvas(Modifier.size(16.dp)){
-                        val sw=2.dp.toPx()
-                        drawLine(Paper.ink,Offset(size.width*.65f,size.height*.18f),Offset(size.width*.28f,center.y),sw,StrokeCap.Round)
-                        drawLine(Paper.ink,Offset(size.width*.28f,center.y),Offset(size.width*.65f,size.height*.82f),sw,StrokeCap.Round)
-                    }
-                }
+                BackButton(onClick={showSettings=false})
                 Spacer(Modifier.width(8.dp))
                 Text("设置",style=Paper.display.copy(fontSize=22.sp),modifier=Modifier.weight(1f))
             }
@@ -308,17 +392,26 @@ import kotlin.math.PI
                     val chartPts=remember(doneSessions){
                         doneSessions.map{s->s.date.takeLast(5) to s.count.toFloat()}
                     }
+                    var scrubIndex by remember(period,activeFig,chartPts.size){mutableStateOf<Int?>(null)}
+                    val periodLabel=when(period){"1W"->"近 7 日正式组数";"1M"->"近 30 日正式组数";"3M"->"近 90 日正式组数";else->"累计正式组数"}
+                    val headline=TrendScrubber.headlineForSets(periodLabel,totalSets.toString(),chartPts,scrubIndex)
 
-                    // Hero figure directly on cream canvas
+                    // Hero figure directly on cream canvas (live-linked with chart scrubber)
                     Column(Modifier.padding(horizontal=Paper.gutter)){
-                        Text(
-                            when(period){"1W"->"近 7 日正式组数";"1M"->"近 30 日正式组数";"3M"->"近 90 日正式组数";else->"累计正式组数"},
-                            style=Paper.caption,
-                            color=Paper.muted
-                        )
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text(
+                                headline.caption,
+                                style=Paper.caption.copy(fontWeight=if(headline.isScrubbing) FontWeight.SemiBold else FontWeight.Normal),
+                                color=if(headline.isScrubbing) Paper.positive else Paper.muted,
+                                modifier=Modifier.weight(1f)
+                            )
+                            if(chartPts.isNotEmpty() && !headline.isScrubbing){
+                                Text(headline.curveHint,style=Paper.micro,color=Paper.tertiary)
+                            }
+                        }
                         Spacer(Modifier.height(2.dp))
                         Row{
-                            Text(totalSets.toString(),style=Paper.heroStat.copy(fontSize=40.sp,lineHeight=44.sp),color=Paper.ink,modifier=Modifier.alignByBaseline())
+                            Text(headline.valueText,style=Paper.heroStat.copy(fontSize=40.sp,lineHeight=44.sp),color=Paper.ink,modifier=Modifier.alignByBaseline())
                             Text(" 组",style=Paper.subtitle,color=Paper.tertiary,modifier=Modifier.padding(start=4.dp).alignByBaseline())
                         }
                     }
@@ -328,13 +421,13 @@ import kotlin.math.PI
                             StudioCard(modifier=Modifier.fillMaxWidth()){
                                 Text("暂无该周期训练记录",style=Paper.subtitle,color=Paper.ink)
                                 Spacer(Modifier.height(4.dp))
-                                Text("完成一次训练后即可在这里看到平滑趋势曲线与统计概览。",style=Paper.caption,color=Paper.muted)
+                                Text("完成一次训练后即可查看趋势曲线。",style=Paper.caption,color=Paper.muted)
                                 Spacer(Modifier.height(14.dp))
                                 PrimaryAction("前往今日训练",onClick=onGoToday)
                             }
                         }
                     } else {
-                        SmoothAreaChart(points=chartPts,unit="组")
+                        SmoothAreaChart(points=chartPts,unit="组",scrubIndex=scrubIndex,onScrub={scrubIndex=it})
                     }
 
                     // Period selector strip below chart (Reference #2 rhythm)
@@ -379,16 +472,22 @@ import kotlin.math.PI
                     val chartPts=remember(filteredPts,use1Rm){
                         filteredPts.map{it.date.takeLast(5) to (if(use1Rm) it.est1RmKg.toFloat() else it.bestReps.toFloat())}
                     }
+                    var scrubIndex by remember(period,activeFig,chartPts.size){mutableStateOf<Int?>(null)}
+                    val headline=TrendScrubber.headlineForExercise(ex?.zh.orEmpty(),use1Rm,heroVal,chartPts,scrubIndex)
 
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal=Paper.gutter),
                         verticalAlignment=Alignment.CenterVertically
                     ){
                         Column(Modifier.weight(1f)){
-                            Text("${ex?.zh.orEmpty()} · ${if(use1Rm)"估算 1RM" else "最佳次数"}",style=Paper.caption,color=Paper.muted)
+                            Text(
+                                headline.caption,
+                                style=Paper.caption.copy(fontWeight=if(headline.isScrubbing) FontWeight.SemiBold else FontWeight.Normal),
+                                color=if(headline.isScrubbing) Paper.positive else Paper.muted
+                            )
                             Spacer(Modifier.height(2.dp))
                             Row{
-                                Text(heroVal,style=Paper.heroStat.copy(fontSize=40.sp,lineHeight=44.sp),color=Paper.ink,modifier=Modifier.alignByBaseline())
+                                Text(headline.valueText,style=Paper.heroStat.copy(fontSize=40.sp,lineHeight=44.sp),color=Paper.ink,modifier=Modifier.alignByBaseline())
                                 Text(if(use1Rm)" kg" else " 次",style=Paper.subtitle,color=Paper.tertiary,modifier=Modifier.padding(start=4.dp).alignByBaseline())
                             }
                         }
@@ -402,7 +501,7 @@ import kotlin.math.PI
                             }
                         }
                     } else {
-                        SmoothAreaChart(points=chartPts,unit=if(use1Rm)"kg" else "次")
+                        SmoothAreaChart(points=chartPts,unit=if(use1Rm)"kg" else "次",scrubIndex=scrubIndex,onScrub={scrubIndex=it})
                     }
 
                     val periods=listOf("1W","1M","3M","ALL")
@@ -455,7 +554,17 @@ import kotlin.math.PI
                                         item.workingSets7d>0 -> Paper.positive
                                         else -> Paper.inset
                                     }
-                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(enabled=item.workingSets7d>0){
+                                                showAllHistory=true
+                                                regionFilter=item.region
+                                                profileTab=1
+                                            }
+                                            .padding(vertical=3.dp),
+                                        verticalAlignment=Alignment.CenterVertically
+                                    ){
                                         Text(
                                             item.region,
                                             style=Paper.subtitle.copy(fontSize=14.sp),
@@ -476,6 +585,9 @@ import kotlin.math.PI
                                             modifier=Modifier.widthIn(min=72.dp),
                                             maxLines=1
                                         )
+                                        if(item.workingSets7d>0){
+                                            Text(" ›",style=Paper.caption,color=Paper.tick)
+                                        }
                                     }
                                 }
                             }
@@ -784,8 +896,15 @@ import kotlin.math.PI
     }
 }
 
-@Composable private fun SmoothAreaChart(points:List<Pair<String,Float>>, unit:String){
+@Composable private fun SmoothAreaChart(
+    points:List<Pair<String,Float>>,
+    unit:String,
+    scrubIndex:Int?=null,
+    onScrub:(Int?)->Unit={}
+){
     if(points.isEmpty()) return
+    val haptic=LocalHapticFeedback.current
+    val onScrubLatest by rememberUpdatedState(onScrub)
     val values=points.map{it.second}
     val rawMax=values.maxOrNull() ?: 1f
     val rawMin=values.minOrNull() ?: 0f
@@ -795,9 +914,29 @@ import kotlin.math.PI
     val span=(vMax-vMin).coerceAtLeast(1f)
     val lineCol=Paper.chartLine
     val dotHalo=Paper.elevated
+    val guideCol=Paper.strong
 
     Column(Modifier.fillMaxWidth()){
-        Canvas(Modifier.fillMaxWidth().height(176.dp)){
+        Canvas(
+            Modifier.fillMaxWidth().height(176.dp)
+                .pointerInput(points.size){
+                    awaitEachGesture {
+                        val down=awaitFirstDown(requireUnconsumed=false)
+                        var lastIdx=TrendScrubber.indexForFraction(down.position.x/size.width.coerceAtLeast(1),points.size)
+                        onScrubLatest(lastIdx)
+                        drag(down.id){ change->
+                            val nextIdx=TrendScrubber.indexForFraction(change.position.x/size.width.coerceAtLeast(1),points.size)
+                            if(nextIdx!=lastIdx){
+                                lastIdx=nextIdx
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onScrubLatest(nextIdx)
+                            }
+                            change.consume()
+                        }
+                        onScrubLatest(null)
+                    }
+                }
+        ){
             val padTop=18.dp.toPx()
             val padBottom=12.dp.toPx()
             val usableH=(size.height-padTop-padBottom).coerceAtLeast(1f)
@@ -844,9 +983,22 @@ import kotlin.math.PI
                 style=Stroke(width=2.8.dp.toPx(), cap=StrokeCap.Round, join=StrokeJoin.Round)
             )
 
-            val marker=if(values.size==1) coords[1] else coords.last()
-            drawCircle(dotHalo, 7.dp.toPx(), marker)
-            drawCircle(lineCol, 4.5.dp.toPx(), marker)
+            val activeIdx=scrubIndex?.coerceIn(0,values.lastIndex)
+            val marker=when{
+                values.size==1 -> coords[1]
+                activeIdx!=null -> coords[activeIdx]
+                else -> coords.last()
+            }
+            if(activeIdx!=null){
+                drawLine(
+                    color=guideCol,
+                    start=Offset(marker.x, padTop*0.5f),
+                    end=Offset(marker.x, size.height),
+                    strokeWidth=1.dp.toPx()
+                )
+            }
+            drawCircle(dotHalo, if(activeIdx!=null) 8.5.dp.toPx() else 7.dp.toPx(), marker)
+            drawCircle(lineCol, if(activeIdx!=null) 5.5.dp.toPx() else 4.5.dp.toPx(), marker)
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal=Paper.gutter),

@@ -235,8 +235,8 @@ import java.util.Locale
                             Column(Modifier.weight(1f)){
                                 Text("补充参考成绩（可选）",style=Paper.subtitle.copy(fontSize=15.sp),color=Paper.ink)
                                 Text(
-                                    if(benchmarks.isEmpty())"暂无历史记录的动作可在此手填成绩来算推荐重量"
-                                    else "已填 ${benchmarks.size} 项参考成绩（优先覆盖历史推算）",
+                                    if(benchmarks.isEmpty())"用于推算推荐重量"
+                                    else "已填 ${benchmarks.size} 项参考成绩",
                                     style=Paper.caption,
                                     color=if(benchmarks.isEmpty()) Paper.muted else Paper.positive
                                 )
@@ -315,52 +315,23 @@ import java.util.Locale
                         }
                     }
 
-                    // Web search toggle card
-                    StudioCard(
-                        modifier=Modifier.fillMaxWidth(),
-                        contentPadding=PaddingValues(horizontal=16.dp,vertical=14.dp),
-                        onClick={ if(!busy) enableWeb=!enableWeb }
-                    ){
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Column(Modifier.weight(1f)){
-                                Row(verticalAlignment=Alignment.CenterVertically){
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(if(enableWeb) Paper.positive else Paper.tick))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("结合教材 RAG + 联网检索周期方案",style=Paper.subtitle.copy(fontSize=14.5.sp),color=Paper.ink)
-                                }
-                                Text(
-                                    if(enableWeb)"同步检索本地教材与权威力量训练文献（约 6–12 秒）"
-                                    else "仅结合本地 9 本教材编制计划",
-                                    style=Paper.caption,
-                                    color=Paper.muted,
-                                    modifier=Modifier.padding(start=15.dp,top=2.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                Modifier.clip(Paper.pill)
-                                    .background(if(enableWeb) Paper.positive else Paper.inset)
-                                    .padding(horizontal=12.dp,vertical=6.dp)
-                            ){
-                                Text(if(enableWeb)"已开" else "已关",style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),color=if(enableWeb) Color.White else Paper.muted)
-                            }
-                        }
-                    }
-
                     if(savedPlans.isNotEmpty()){
                         SectionEyebrow("已保存的 AI 计划","${savedPlans.size} 套",modifier=Modifier.padding(top=4.dp))
-                        savedPlans.forEach{p->
-                            StudioCard(
-                                modifier=Modifier.fillMaxWidth(),
-                                contentPadding=PaddingValues(16.dp),
-                                onClick={activePlanId=p.id}
-                            ){
-                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        StudioCard(
+                            modifier=Modifier.fillMaxWidth(),
+                            contentPadding=PaddingValues(horizontal=18.dp,vertical=6.dp)
+                        ){
+                            savedPlans.forEachIndexed{idx,p->
+                                if(idx>0) Rule()
+                                Row(
+                                    Modifier.fillMaxWidth().clickable{activePlanId=p.id}.padding(vertical=12.dp),
+                                    verticalAlignment=Alignment.CenterVertically
+                                ){
                                     Column(Modifier.weight(1f)){
                                         Text(p.name,style=Paper.subtitle,maxLines=1,overflow=TextOverflow.Ellipsis)
                                         Text("${p.goalTag} · ${p.weeks} 周 · ${p.days.size} 练",style=Paper.caption,color=Paper.positive,modifier=Modifier.padding(top=2.dp))
                                     }
-                                    Text("查看 ›",style=Paper.caption.copy(fontWeight=FontWeight.SemiBold),color=Paper.ink)
+                                    Text("›",style=Paper.title,color=Paper.tick)
                                 }
                             }
                         }
@@ -372,9 +343,28 @@ import java.util.Locale
             }
 
             Column(
-                Modifier.fillMaxWidth().background(Paper.canvas).padding(horizontal=Paper.gutter,vertical=12.dp),
+                Modifier.fillMaxWidth().background(Paper.canvas).padding(horizontal=Paper.gutter,vertical=10.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp)
             ){
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal=4.dp),
+                    verticalAlignment=Alignment.CenterVertically
+                ){
+                    Text("联网检索",style=Paper.caption.copy(fontSize=13.sp,fontWeight=FontWeight.SemiBold),color=Paper.ink)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if(enableWeb)"教材 + 文献" else "仅本地教材",
+                        style=Paper.caption,
+                        color=Paper.muted,
+                        modifier=Modifier.weight(1f)
+                    )
+                    CompactToggle(
+                        checked=enableWeb,
+                        onCheckedChange={ if(!busy) enableWeb=it },
+                        enabled=!busy,
+                        contentDescription="联网检索"
+                    )
+                }
                 if(errorMsg.isNotEmpty()){
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Paper.warnFill).padding(horizontal=12.dp,vertical=9.dp),
